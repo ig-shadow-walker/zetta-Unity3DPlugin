@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.8] - 2026-11-29
 
 ### Changed
 - **Text size for the whole plugin.** A− and A+ moved from the agent's chat to the window's header, and now resize

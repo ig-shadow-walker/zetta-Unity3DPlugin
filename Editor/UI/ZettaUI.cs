@@ -36,6 +36,7 @@ namespace Zetta3D.Editor
         {
             if (Style != null && !host.styleSheets.Contains(Style)) host.styleSheets.Add(Style);
             host.AddToClassList("z-root");
+            ZettaTextSize.Follow(host);
             return host;
         }
 
@@ -355,6 +356,7 @@ namespace Zetta3D.Editor
             }
             header.Add(nav);
             header.Add(Spacer());
+            header.Add(ZettaTextSize.Controls());
             var account = new VisualElement().Classes("z-row");
             header.Add(account);
 

@@ -93,14 +93,14 @@ namespace Zetta3D.Editor
             set => EditorPrefs.SetString("Zetta3D.Agent.Provider", value);
         }
 
-        /// <summary>How far the agent chat's text is from its standard size, in points — the A− / A+ in its toolbar.</summary>
-        public const int AgentTextSizeMin = -2;
-        public const int AgentTextSizeMax = 8;
-
-        public static int AgentTextSize
+        /// <summary>
+        /// How far the plugin's text is from Unity's own size, in points — see <see cref="ZettaTextSize"/>. The key is the
+        /// one 0.7.7 kept the agent chat's size under, so a size chosen there carries over to the whole plugin.
+        /// </summary>
+        public static int TextSize
         {
-            get => Math.Max(AgentTextSizeMin, Math.Min(AgentTextSizeMax, EditorPrefs.GetInt("Zetta3D.Agent.TextSize", 0)));
-            set => EditorPrefs.SetInt("Zetta3D.Agent.TextSize", Math.Max(AgentTextSizeMin, Math.Min(AgentTextSizeMax, value)));
+            get => Math.Max(ZettaTextSize.Min, Math.Min(ZettaTextSize.Max, EditorPrefs.GetInt("Zetta3D.Agent.TextSize", 0)));
+            set => EditorPrefs.SetInt("Zetta3D.Agent.TextSize", Math.Max(ZettaTextSize.Min, Math.Min(ZettaTextSize.Max, value)));
         }
 
         /// <summary>The model last used with a provider, so switching back finds it again.</summary>

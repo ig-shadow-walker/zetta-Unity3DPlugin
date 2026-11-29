@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **Text size for the whole plugin.** A− and A+ moved from the agent's chat to the window's header, and now resize
+  every page: the Studio, My Generations, Pipelines, the agent's chat, its History and Memory, and the Preferences
+  page. The standard size is Unity's own, and Unity's UI Scaling preference still scales it as it does the editor.
+  ⌘− / ⌘= (Ctrl on Windows) work anywhere in a Zetta window, and ⌘0 goes back to Unity's size. A size you chose in
+  0.7.7 carries over.
+
 ## [0.7.7] - 2026-11-26
 
 ### Added

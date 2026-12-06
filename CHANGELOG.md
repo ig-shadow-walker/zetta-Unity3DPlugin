@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.9] - 2026-12-06
 
 ### Added
 - Agent: **the System Creator.** Ask for a gameplay system — *"create a telekinesis system"* — and the agent builds it

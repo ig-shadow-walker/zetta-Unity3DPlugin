@@ -64,6 +64,9 @@ namespace Zetta3D.Editor.Agent
             ["save_image_asset"] = Async(ZettaTools.SaveImage),
             ["import_generation"] = Async(ZettaTools.Import),
             ["play_mode"] = Sync(SceneTools.PlayMode),
+            // The System Creator (2026-12-05): a sandbox scene per system, and a play test that reports back.
+            ["system_sandbox"] = Sync(SystemTools.Sandbox),
+            ["play_test"] = Async(SystemTools.PlayTest),
             ["execute_menu_item"] = Sync(SceneTools.MenuItem, true),
             ["undo"] = Sync(SceneTools.Undo_),
             ["build_pipeline"] = Async(ZettaTools.BuildPipeline),
@@ -219,6 +222,14 @@ namespace Zetta3D.Editor.Agent
                             case "exit": return "Exiting Play mode";
                             default: return "Pausing Play mode";
                         }
+                    case "system_sandbox":
+                        switch (S(i, "action"))
+                        {
+                            case "open": return $"Opening the {S(i, "name")} sandbox scene";
+                            case "return": return "Going back to your scene";
+                            default: return "Checking the sandbox";
+                        }
+                    case "play_test": return "Playing the scene to test it";
                     case "execute_menu_item": return $"Running menu {S(i, "path")}";
                     case "undo":
                         var steps = Args.Int(i, "steps", 1, 1, 20);
@@ -319,6 +330,11 @@ namespace Zetta3D.Editor.Agent
                     case "process_model": return ZettaTools.SummarizeProcess(i);
                     case "execute_menu_item": return $"Runs the menu item \"{S(i, "path")}\".";
                     case "play_mode": return $"Play mode: {S(i, "action")}";
+                    case "system_sandbox":
+                        return S(i, "action") == "open"
+                            ? $"Opens a sandbox scene for {S(i, "name")} in Assets/Systems/. Unity asks you to save unsaved changes first."
+                            : $"Sandbox: {S(i, "action")}";
+                    case "play_test": return $"Enters Play mode for up to {Args.ToFloat(Args.Get(i, "seconds")) ?? 8f:0} s, then exits.";
                     case "undo": return $"Undo {Args.Int(i, "steps", 1, 1, 20)} step(s).";
                     case "generate_image_with_references":
                     case "edit_image":

@@ -687,6 +687,18 @@
 .z-approval .z-button { margin: 8px 8px 0 0; }
 .z-agent-phase { margin: 0 20px 6px 20px; }
 
+/* A subagent's row (2026-12-05): one line while it works; opened, its steps live and then its report. */
+.z-agent { margin: 4px 0; border-radius: 10px; background-color: var(--z-raised); border-width: 1px; border-color: var(--z-border); flex-shrink: 0; }
+.z-agent-head { flex-direction: row; align-items: center; padding: 6px 10px; border-radius: 10px; }
+.z-agent-head:hover { background-color: var(--z-hover); }
+.z-agent-title { -unity-font-style: bold; color: var(--z-text); font-size: var(--z-fs-12); margin-right: 8px; flex-shrink: 0; }
+.z-agent-status { color: var(--z-text-2); font-size: var(--z-fs-11); flex-grow: 1; flex-shrink: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.z-agent-chevron { color: var(--z-text-2); font-size: var(--z-fs-10); margin-left: 6px; flex-shrink: 0; }
+.z-agent-body { padding: 0 10px 8px 22px; }
+.z-agent-label { color: var(--z-text-2); font-size: var(--z-fs-10); -unity-font-style: bold; margin: 6px 0 2px 0; }
+.z-agent-task { margin: 0; }
+.z-agent-body .z-step { margin: 0; padding: 2px 0; }
+
 /* Copy under each message (2026-11-26): there while the pointer is over the message, and for a moment after a copy. */
 .z-msg-wrap { flex-shrink: 0; }
 .z-msg-wrap--user { align-self: flex-end; max-width: 85%; align-items: flex-end; }

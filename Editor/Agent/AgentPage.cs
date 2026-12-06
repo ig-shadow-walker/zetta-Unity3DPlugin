@@ -790,8 +790,23 @@ namespace Zetta3D.Editor.Agent
         readonly List<(ChatItem item, string signature, VisualElement element)> _rows = new List<(ChatItem, string, VisualElement)>();
         VisualElement _welcome;
 
-        static string Signature(ChatItem i) =>
-            $"{i.Kind}|{i.Text?.Length}|{i.Text?.GetHashCode()}|{i.Status}|{i.Detail}|{i.Resolved}|{i.Options.Count}";
+        static string Signature(ChatItem i)
+        {
+            var own = $"{i.Kind}|{i.Text?.Length}|{i.Text?.GetHashCode()}|{i.Status}|{i.Detail}|{i.Resolved}|{i.Options.Count}";
+            // A step that belongs to a subagent is drawn inside that subagent's row (or on its own, when the row is gone).
+            if (i.Kind == "step" && i.AgentId != null) return own + "|" + (HasAgentRow(i.AgentId) ? "folded" : "loose");
+            if (i.Kind != "agent") return own;
+            // A subagent's row redraws when it opens or closes, when it says something, and when any of its steps moves.
+            var steps = string.Join(";", StepsOf(i.AgentId).Select(s => $"{s.Text?.GetHashCode()}:{s.Status}:{s.Detail?.GetHashCode()}"));
+            return $"{own}|{i.Steps}|{ExpandedAgents.Contains(i.AgentId)}|{i.Note?.Length}|{steps}";
+        }
+
+        /// <summary>The subagent rows the user opened to watch — until the window is rebuilt.</summary>
+        static readonly HashSet<string> ExpandedAgents = new HashSet<string>();
+
+        static bool HasAgentRow(string agentId) => AgentRuntime.State.Items.Any(i => i.Kind == "agent" && i.AgentId == agentId);
+
+        static IEnumerable<ChatItem> StepsOf(string agentId) => AgentRuntime.State.Items.Where(i => i.Kind == "step" && i.AgentId == agentId);
 
         void RenderTranscript()
         {
@@ -946,21 +961,11 @@ namespace Zetta3D.Editor.Agent
                     // Older conversations may still hold route lines; they are no longer shown.
                     return new VisualElement().Visible(false);
                 case "step":
-                {
-                    var row = new VisualElement().Classes("z-step");
-                    var dot = new VisualElement().Classes("z-step-dot");
-                    if (item.Status == "done") dot.AddToClassList("z-step-dot--done");
-                    else if (item.Status is "error" or "declined" or "stopped") dot.AddToClassList("z-step-dot--error");
-                    else if (item.Status == "waiting") dot.AddToClassList("z-step-dot--wait");
-                    else if (item.Status == "running") dot.AddToClassList("z-step-dot--running");
-                    row.Add(dot);
-                    var text = item.Text + (item.Status == "running" ? "…" : item.Status == "declined" ? " — declined" : item.Status == "stopped" ? " — stopped" : "");
-                    var column = new VisualElement { style = { flexShrink = 1 } };
-                    column.Add(new Label(text).Classes("z-step-text"));
-                    if (!string.IsNullOrEmpty(item.Detail)) column.Add(new Label(item.Detail).Classes("z-hint"));
-                    row.Add(column);
-                    return row;
-                }
+                    // A subagent's step lives in its row; the conversation itself shows only that the subagent is working.
+                    if (item.AgentId != null && HasAgentRow(item.AgentId)) return new VisualElement().Visible(false);
+                    return StepRow(item);
+                case "agent":
+                    return AgentRowView(item);
                 case "approval":
                     return Approval(item);
                 case "changes":
@@ -1314,6 +1319,86 @@ namespace Zetta3D.Editor.Agent
         VisualElement _historyPanel;
         Button _historyButton;
         Button _memoryButton;
+
+        static VisualElement StepRow(ChatItem item)
+        {
+            var row = new VisualElement().Classes("z-step");
+            row.Add(StatusDot(item.Status));
+            var text = item.Text + (item.Status == "running" ? "…" : item.Status == "declined" ? " — declined" : item.Status == "stopped" ? " — stopped" : "");
+            var column = new VisualElement { style = { flexShrink = 1 } };
+            column.Add(new Label(text).Classes("z-step-text"));
+            if (!string.IsNullOrEmpty(item.Detail)) column.Add(new Label(item.Detail).Classes("z-hint"));
+            row.Add(column);
+            return row;
+        }
+
+        static VisualElement StatusDot(string status)
+        {
+            var dot = new VisualElement().Classes("z-step-dot");
+            if (status == "done") dot.AddToClassList("z-step-dot--done");
+            else if (status is "error" or "failed" or "declined" or "stopped") dot.AddToClassList("z-step-dot--error");
+            else if (status == "waiting") dot.AddToClassList("z-step-dot--wait");
+            else if (status == "running") dot.AddToClassList("z-step-dot--running");
+            return dot;
+        }
+
+        /// <summary>
+        /// A SUBAGENT, AS ONE ROW: its name, and what it is doing right now — or how it ended. Click it to open it and
+        /// watch its steps as they happen, with its report underneath when it has finished. Closed is the default: the
+        /// conversation says a subagent is working, not everything it reads.
+        /// </summary>
+        VisualElement AgentRowView(ChatItem item)
+        {
+            var steps = StepsOf(item.AgentId).ToList();
+            var open = ExpandedAgents.Contains(item.AgentId);
+            var box = new VisualElement().Classes("z-agent");
+            if (open) box.AddToClassList("z-agent--open");
+
+            var head = new VisualElement().Classes("z-agent-head");
+            head.tooltip = open ? "Hide its steps" : "Show its steps as it works";
+            head.Add(StatusDot(item.Status));
+            head.Add(new Label(item.Text).Classes("z-agent-title"));
+            var count = Math.Max(item.Steps, steps.Count);
+            var counted = count == 0 ? "" : $" · {count} step{(count == 1 ? "" : "s")}";
+            var latest = steps.LastOrDefault();
+            var status = item.Status switch
+            {
+                "done" => "Done" + counted,
+                "failed" => "Failed" + counted,
+                "stopped" => "Stopped" + counted,
+                _ => (latest != null ? latest.Text + "…" : "Starting…") + counted,
+            };
+            head.Add(new Label(status).Classes("z-agent-status"));
+            head.Add(new Label(open ? "▾" : "▸").Classes("z-agent-chevron"));
+            head.RegisterCallback<ClickEvent>(_ =>
+            {
+                if (!ExpandedAgents.Add(item.AgentId)) ExpandedAgents.Remove(item.AgentId);
+                RenderTranscript();
+            });
+            box.Add(head);
+            if (!open) return box;
+
+            var body = new VisualElement().Classes("z-agent-body");
+            if (!string.IsNullOrEmpty(item.AgentTask))
+            {
+                body.Add(new Label("Its task").Classes("z-agent-label"));
+                body.Add(new Label(item.AgentTask).Classes("z-hint", "z-agent-task"));
+            }
+            if (steps.Count > 0)
+            {
+                body.Add(new Label("Steps").Classes("z-agent-label"));
+                foreach (var step in steps) body.Add(StepRow(step));
+            }
+            // Its report when it has finished; until then, what it is saying as it works.
+            var words = item.Status is "done" or "failed" or "stopped" ? item.Detail : item.Note;
+            if (!string.IsNullOrWhiteSpace(words))
+            {
+                body.Add(new Label(item.Status == "running" ? "Working" : "Its report").Classes("z-agent-label"));
+                body.Add(AgentMarkdown.Render(words));
+            }
+            box.Add(body);
+            return box;
+        }
 
         /// <summary>
         /// A message with a Copy button under it, shown while the pointer is over the message. It copies the words as

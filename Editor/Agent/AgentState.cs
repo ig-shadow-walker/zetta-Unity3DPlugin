@@ -9,7 +9,7 @@ namespace Zetta3D.Editor.Agent
     [Serializable]
     public class ChatItem
     {
-        /// <summary>user | assistant | event | step | route | memory | question | ask | approval | image | error | notice | changes (Detail = the turn)</summary>
+        /// <summary>user | assistant | event | step | route | memory | question | ask | approval | image | error | notice | changes (Detail = the turn) | agent (a subagent's row: Text = its title, Detail = its report)</summary>
         public string Kind;
         public string Text;
         public string Detail;
@@ -28,6 +28,16 @@ namespace Zetta3D.Editor.Agent
         /// <summary>ask: the card's questions (AskQuestion[]) and, once answered, the answers (AskAnswer[]), as JSON.</summary>
         public string QuestionsJson;
         public string AnswersJson;
+        /// <summary>
+        /// Subagents: on an "agent" row, the subagent's id; on a step, the subagent whose step it is (null: the lead's).
+        /// Steps with one are folded under that subagent's row.
+        /// </summary>
+        public string AgentId;
+        /// <summary>agent rows: what the lead asked it to do, and what it is saying as it works.</summary>
+        public string AgentTask;
+        public string Note;
+        /// <summary>agent rows: Editor steps so far.</summary>
+        public int Steps;
     }
 
     /// <summary>

@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Agent: **the System Creator.** Ask for a gameplay system — *"create a telekinesis system"* — and the agent builds it
+  on its own in a new sandbox scene (`Assets/Systems/<Name>/`), sets that scene up to show it, plays it to test it,
+  and fixes what fails. When it works it tells you how to use it and leaves the sandbox open so you can try it
+  yourself; only when you say so does it bring the system into the scene you were working in. Unity asks you to save
+  your scene before the sandbox opens, and the agent takes you back to it afterwards.
+- Agent: **subagents.** For bigger jobs the agent hands work to helpers that run on a smaller, cheaper model and
+  report back: an **Explorer** that reads through your project to answer a question, a **Reviewer** that checks code
+  the agent just wrote, and a **Tester** that writes a play test for a system, runs it and fixes what fails. Several
+  Explorers can work at once. Each shows in the chat as one row with what it is doing — click it to watch its steps
+  live, and to read its report when it has finished. Anything a helper wants to change still asks you first, the same
+  as the agent itself, and says which helper is asking.
+- Agent: it can now **play a scene to test it** — a few seconds of Play mode, with what was logged, any errors and
+  pictures of the Game view along the way. Your Enter Play Mode settings are left as they were.
+
 ## [0.7.8] - 2026-11-29
 
 ### Changed

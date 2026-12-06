@@ -80,6 +80,24 @@ namespace Zetta3D.Editor.Agent
             }
         }
 
+        /// <summary>A message as play_test reads it: its kind (error, warning, log), words, top frame and repeat count.</summary>
+        public class Logged
+        {
+            public string Kind;
+            public string Message;
+            public string Frame;
+            public int Count;
+        }
+
+        /// <summary>Every message logged (or repeated) at or after <paramref name="since"/>, oldest first.</summary>
+        public static List<Logged> Since(DateTime since)
+        {
+            lock (Lock)
+                return Entries.Where(e => e.Time >= since)
+                    .Select(e => new Logged { Kind = e.Kind, Message = e.Message ?? "", Frame = e.Frame, Count = e.Count })
+                    .ToList();
+        }
+
         /// <summary>The first stack frame outside Unity's and .NET's own code.</summary>
         static string TopFrame(string stackTrace)
         {

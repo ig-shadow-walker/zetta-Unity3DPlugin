@@ -190,7 +190,7 @@ namespace Zetta3D.Editor.Agent
             CancelPendingApprovals(byUser ? "stopped" : "declined");
 
             foreach (var item in State.Items)
-                if (item.Kind == "step" && item.Status is "running" or "waiting")
+                if (item.Kind is "step" or "agent" && item.Status is "running" or "waiting")
                     item.Status = "stopped";
 
             if (wasBusy && byUser)
@@ -427,8 +427,40 @@ namespace Zetta3D.Editor.Agent
                         Client = client,
                         Status = client ? "waiting" : "running",
                         Text = client ? AgentLabels.Pending(evt["name"]?.ToString()) : AgentLabels.ServerTool(evt["name"]?.ToString()),
+                        AgentId = evt["agent"]?.ToString(),
                     });
                     break;
+                case "agent":
+                {
+                    // A subagent's row: made when it starts, kept up to date as it works, finished with its report.
+                    var info = evt["agent"];
+                    var agentId = info?["id"]?.ToString();
+                    if (string.IsNullOrEmpty(agentId)) break;
+                    var row = AgentRow(agentId);
+                    if (row == null)
+                    {
+                        FinishOpenText();
+                        row = new ChatItem { Kind = "agent", AgentId = agentId };
+                        State.Items.Add(row);
+                    }
+                    row.Text = info["title"]?.ToString() ?? "Subagent";
+                    row.ToolName = info["role"]?.ToString();
+                    row.AgentTask = info["task"]?.ToString() ?? row.AgentTask;
+                    row.Status = info["status"]?.ToString() ?? "running";
+                    row.Steps = info["steps"]?.Value<int>() ?? row.Steps;
+                    if (info["report"] != null) row.Detail = info["report"].ToString();
+                    break;
+                }
+                case "agent_text":
+                {
+                    // What a subagent is saying as it works — shown in its row, never as the reply.
+                    var row = AgentRow(evt["agent"]?.ToString());
+                    if (row == null) break;
+                    var said = evt["text"]?.ToString() ?? "";
+                    row.Note = evt["start"]?.Value<bool>() == true ? said : (row.Note ?? "") + said;
+                    if (row.Note.Length > 4000) row.Note = row.Note.Substring(row.Note.Length - 4000);
+                    break;
+                }
                 case "tool_result":
                     var step = Step(evt["toolUseId"]?.ToString());
                     var isError = evt["isError"]?.Value<bool>() == true;
@@ -436,6 +468,9 @@ namespace Zetta3D.Editor.Agent
                     {
                         step.Status = isError ? "error" : "done";
                         if (isError) step.Detail = Shorten(evt["content"]?.ToString(), 240);
+                        // "SKILL: System Creator\n…" — the step names the skill the agent took up.
+                        else if (step.ToolName == "use_skill" && AgentLabels.SkillTitle(evt["content"]?.ToString()) is { } title)
+                            step.Text = $"Using the {title} skill";
                     }
                     var imageUrl = evt["imageUrl"]?.ToString();
                     if (!string.IsNullOrEmpty(imageUrl))
@@ -459,6 +494,7 @@ namespace Zetta3D.Editor.Agent
                         }
                         existing.Status = "waiting";
                         existing.Text = SafeDescribe(call);
+                        if (!string.IsNullOrEmpty(call.Agent)) existing.AgentId = call.Agent;
                     }
                     break;
                 case "memory":
@@ -513,6 +549,10 @@ namespace Zetta3D.Editor.Agent
         static ChatItem Step(string toolUseId) =>
             string.IsNullOrEmpty(toolUseId) ? null : State.Items.LastOrDefault(i => i.Kind == "step" && i.ToolUseId == toolUseId);
 
+        /// <summary>The row of a subagent, by its id.</summary>
+        static ChatItem AgentRow(string agentId) =>
+            string.IsNullOrEmpty(agentId) ? null : State.Items.LastOrDefault(i => i.Kind == "agent" && i.AgentId == agentId);
+
         // ─── Client tools ───────────────────────────────────────────────────────────
 
         static async Task RunPendingTools()
@@ -554,7 +594,8 @@ namespace Zetta3D.Editor.Agent
                         var allowed = await Ask(new ApprovalRequest
                         {
                             Kind = call.Effect,
-                            Title = SafeDescribe(call),
+                            // A subagent's call says whose it is: the user approves something the lead never showed them.
+                            Title = AgentRow(call.Agent) is { } asking ? $"{asking.Text} — {SafeDescribe(call)}" : SafeDescribe(call),
                             Detail = SafeSummarize(call),
                             Reasons = call.Review?.Reasons ?? new List<string>(),
                             ConfirmLabel = call.Effect == "destructive" ? "Delete" : "Allow",
@@ -630,7 +671,7 @@ namespace Zetta3D.Editor.Agent
 
         static ChatItem AddStep(ClientToolCall call)
         {
-            var step = new ChatItem { Kind = "step", ToolName = call.Name, ToolUseId = call.ToolUseId, Client = true, Text = SafeDescribe(call) };
+            var step = new ChatItem { Kind = "step", ToolName = call.Name, ToolUseId = call.ToolUseId, Client = true, Text = SafeDescribe(call), AgentId = call.Agent };
             State.Items.Add(step);
             return step;
         }
@@ -952,11 +993,24 @@ namespace Zetta3D.Editor.Agent
             "update_project_brief" => "Updating the project brief",
             "generate_image" => "Drawing a picture",
             "ask_options" => "Asking you to choose",
+            "use_skill" => "Loading a skill",
+            "delegate" => "Handing work to subagents",
             _ => name,
         };
 
+        /// <summary>"SKILL: System Creator\n…" (use_skill's answer) → "System Creator"; null for anything else.</summary>
+        public static string SkillTitle(string content)
+        {
+            if (string.IsNullOrEmpty(content) || !content.StartsWith("SKILL: ")) return null;
+            var end = content.IndexOf('\n');
+            var title = (end < 0 ? content.Substring(7) : content.Substring(7, end - 7)).Trim();
+            return title.Length > 0 ? title : null;
+        }
+
         public static string Pending(string name) => name switch
         {
+            "system_sandbox" => "Setting up a sandbox scene",
+            "play_test" => "Getting ready to play the scene",
             "capture_view" => "Looking at the scene",
             "scene_hierarchy" => "Reading the hierarchy",
             "write_file" => "Writing a file",

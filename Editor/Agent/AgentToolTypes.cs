@@ -51,6 +51,8 @@ namespace Zetta3D.Editor.Agent
         /// <summary>read | write | destructive | generate</summary>
         [JsonProperty("effect")] public string Effect = "read";
         [JsonProperty("review")] public ToolReview Review;
+        /// <summary>The subagent whose call it is; null for the lead's own. The Editor runs it the same either way.</summary>
+        [JsonProperty("agent", NullValueHandling = NullValueHandling.Ignore)] public string Agent;
     }
 
     public class ToolReview

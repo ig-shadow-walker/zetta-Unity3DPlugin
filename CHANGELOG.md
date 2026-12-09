@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.10] - 2026-12-09
 
 ### Added
 - Agent: **your chats and your library on either side of the conversation**, as in Agent 3D on zetta3d.ai.

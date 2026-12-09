@@ -7,9 +7,9 @@ using UnityEngine.UIElements;
 namespace Zetta3D.Editor.Studio
 {
     /// <summary>
-    /// Generate 3D (Zetta N1 / N2.5) and Smart 3D (Zetta Np1 / Np1.5): from a prompt, a picture or
-    /// several views. A prompt is drawn as a picture first when the model builds from pictures (and
-    /// always with Control Mode, which stops to show it before any 3D credits are spent).
+    /// Generate 3D (Zetta N3 on a paid plan, Zetta N2 on an unpaid one) and Smart 3D (Zetta Np1 / Np1.5): from a
+    /// prompt, a picture or several views. On Generate 3D the prompt goes to the engine as text; on Smart 3D it is
+    /// drawn as a picture first (and with Control Mode, shown before any 3D credits are spent).
     /// </summary>
     public class GeneratePanel : StudioPanel
     {
@@ -28,6 +28,8 @@ namespace Zetta3D.Editor.Studio
         MultiViewInput _multi;
         TextField _prompt;
         Label _promptHint;
+        VisualElement _negativeBox;
+        TextField _negative;
         ZettaUI.ImagePicker _picker;
         VisualElement _imageActions;
         Button _redraw;
@@ -59,7 +61,7 @@ namespace Zetta3D.Editor.Studio
         protected override void Build(VisualElement root)
         {
             var scroll = Scroll();
-            _lock = new Label("Generate Smart 3D is available on a paid plan. Zetta N1 generates from text and images on every plan.").Classes("z-lock").Visible(false);
+            _lock = new Label("Generate Smart 3D is available on a paid plan. Generate 3D turns text and images into 3D on every plan.").Classes("z-lock").Visible(false);
             scroll.Add(_lock);
             scroll.Add(ZettaUI.Hint(_smart
                 ? "Clean, production-ready topology from a picture or a prompt."
@@ -87,6 +89,15 @@ namespace Zetta3D.Editor.Studio
             _single.Add(_prompt);
             _promptHint = ZettaUI.Hint("");
             _single.Add(_promptHint);
+
+            // What to leave out (Zetta N3) — only while a prompt alone is the input; the engine ignores it beside a picture.
+            _negativeBox = new VisualElement();
+            _negativeBox.Add(ZettaUI.FieldLabel("Leave out"));
+            _negative = ZettaUI.TextInput("Optional, e.g. a base, text, extra limbs", "", ZettaRequests.MaxNegativePrompt);
+            _negative.RegisterValueChangedCallback(_ => Refresh());
+            _negativeBox.Add(_negative);
+            _negativeBox.Add(ZettaUI.Hint("Things the model should not make. Used when generating from a prompt alone."));
+            _single.Add(_negativeBox);
 
             _single.Add(ZettaUI.FieldLabel("…or use a picture"));
             _picker = new ZettaUI.ImagePicker("Drop an image (or a texture from the Project window), or click to choose");
@@ -136,11 +147,6 @@ namespace Zetta3D.Editor.Studio
         {
             if (_params == null) return;
             _params.SetContext(Ctx);
-            var maxViews = Ctx?.Gates3D?.MaxMultiViewImages;
-            var multiLocked = maxViews is { } m && m <= 0;
-            _source.SetOptionEnabled("multi", !multiLocked, multiLocked ? "Multi-view input is available on a paid plan." : null);
-            if (multiLocked && MultiView) _source.Set("single", true);
-            _multi.SetBudget(maxViews);
             _lock.Visible(_smart && Ctx?.Gates3D?.AllowsZettaNp1 == false);
             Refresh();
         }
@@ -311,11 +317,12 @@ namespace Zetta3D.Editor.Studio
         }
 
         string Prompt => (_prompt?.value ?? "").Trim();
+        string NegativePrompt => (_negative?.value ?? "").Trim();
         bool HasOwnImage => _picker.Bytes != null && _drawnFor == null;
         bool DrawnIsCurrent => _picker.Bytes != null && _drawnFor != null && _drawnFor == Prompt;
 
-        /// <summary>Whether a prompt goes to the model as text, with no picture drawn (Zetta N1 without Control Mode).</summary>
-        bool SendsBarePrompt => ZettaCatalog.Model(_params.O.Model).BarePrompt && !_params.O.ControlMode && !DrawnIsCurrent;
+        /// <summary>Whether a prompt goes to the model as text, with no picture drawn (Zetta N2 / N3).</summary>
+        bool SendsBarePrompt => ZettaCatalog.Model(_params.O.Model).BarePrompt && !_params.ControlModeOn && !DrawnIsCurrent;
 
         /// <summary>The next press draws a picture rather than starting the 3D job.</summary>
         bool NextIsDrawing => !MultiView && !HasOwnImage && !DrawnIsCurrent && Prompt != "" && !SendsBarePrompt;
@@ -334,6 +341,7 @@ namespace Zetta3D.Editor.Studio
             else if (Prompt != "")
             {
                 o.Prompt = Prompt;
+                o.NegativePrompt = NegativePrompt;
                 if (!SendsBarePrompt)
                 {
                     o.ImageUrl = PlaceholderUrl;
@@ -343,20 +351,42 @@ namespace Zetta3D.Editor.Studio
             return o;
         }
 
+        /// <summary>The plan as it reads on the chosen engine (Zetta N2 takes four views, Ultra and a count on every plan).</summary>
+        ThreeDEntitlements Gates => ZettaCatalog.GatesFor(Ctx?.Gates3D, _params.O.Model);
+
+        int? _budgetShown = -1;
+
+        /// <summary>Multi-view by the plan as it reads on the chosen engine — so it opens and shuts as the engine changes.</summary>
+        void SyncMultiView()
+        {
+            var maxViews = Gates?.MaxMultiViewImages;
+            var multiLocked = maxViews is { } m && m <= 0;
+            _source.SetOptionEnabled("multi", !multiLocked, multiLocked ? "Multi-view input is available on a paid plan." : null);
+            if (multiLocked && MultiView) _source.Set("single", true);
+            if (maxViews != _budgetShown)
+            {
+                _budgetShown = maxViews;
+                _multi.SetBudget(maxViews);
+            }
+        }
+
         void Refresh()
         {
             if (_bar == null) return;
+            SyncMultiView();
             var o = Preview();
-            var built = ZettaRequests.Build(o, Ctx?.Gates3D);
+            var built = ZettaRequests.Build(o, Gates);
 
             // Prompt / picture state lines.
             _prompt.SetEnabled(!HasOwnImage && !_busy);
             _promptHint.text = HasOwnImage ? "The picture is used; the prompt is ignored. Remove the picture to generate from text."
                 : _picker.Bytes != null && _drawnFor != null && !DrawnIsCurrent ? "The prompt changed — the picture will be drawn again."
-                : NextIsDrawing && _params.O.ControlMode ? "Control Mode: a picture is drawn from your prompt first, so you can check it before any 3D credits are spent."
+                : NextIsDrawing && _params.ControlModeOn ? "Control Mode: a picture is drawn from your prompt first, so you can check it before any 3D credits are spent."
                 : NextIsDrawing ? "A picture is drawn from your prompt, then built into 3D."
                 : "";
             _promptHint.Visible(_promptHint.text != "");
+            _negativeBox.Visible(ZettaCatalog.Model(_params.O.Model).NegativePrompt && _picker.Bytes == null);
+            _negative.SetEnabled(!_busy);
             _imageActions.Visible(_picker.Bytes != null && !_busy);
             _redraw.Visible(_drawnFor != null);
             _aiEdit.tooltip = Ctx?.Gates2D?.AllowsImageEditing == false
@@ -485,7 +515,11 @@ namespace Zetta3D.Editor.Studio
                     o.ImageFromPrompt = true;
                 }
             }
-            else o.Prompt = prompt;
+            else
+            {
+                o.Prompt = prompt;
+                o.NegativePrompt = NegativePrompt;
+            }
 
             var label = !string.IsNullOrWhiteSpace(o.Title) ? o.Title : !string.IsNullOrEmpty(o.Prompt) ? o.Prompt : "Image to 3D";
             await Start(o, label);
@@ -526,7 +560,7 @@ namespace Zetta3D.Editor.Studio
 
         async Task Start(GenerateOptions o, string label)
         {
-            var built = ZettaRequests.Build(o, Ctx?.Gates3D);
+            var built = ZettaRequests.Build(o, Gates);
             if (!built.Ok) throw new StudioProblem(built.Problems[0]);
             Stage("Starting…");
             var result = await ZettaApi.CreateGenerationAsync(built.Body);

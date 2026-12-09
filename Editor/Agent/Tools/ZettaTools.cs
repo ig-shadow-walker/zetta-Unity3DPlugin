@@ -194,7 +194,8 @@ namespace Zetta3D.Editor.Agent
         static ThreeDEntitlements _gates;
         static PriceList _prices;
 
-        static readonly string[] Models = { "n1", "n25", "np1", "np15" };
+        // Zetta N1 is retired (the server refuses it). N3 and N2 are taken by name, as the API takes them.
+        static readonly string[] Models = { "n25", "n3", "n2", "np1", "np15" };
         static readonly string[] QualityOptions = { "low-poly", "high-res", "ultra" };
 
         static string Pick(JObject input, string key, string[] allowed, string fallback)
@@ -217,7 +218,8 @@ namespace Zetta3D.Editor.Agent
             var options = new GenerateOptions
             {
                 Prompt = prompt,
-                Model = Pick(input, "model", Models, "n1"),
+                // No engine named: resolved once the plan is known (below).
+                Model = Pick(input, "model", Models, null),
                 Quality = Pick(input, "quality", QualityOptions, "high-res"),
                 Output = Pick(input, "output", new[] { "textured", "geometry" }, "textured"),
                 PolygonType = Pick(input, "polygonType", new[] { "triangle", "quadrilateral" }, "triangle"),
@@ -228,7 +230,6 @@ namespace Zetta3D.Editor.Agent
             if (title.Length == 0) title = prompt.Length > 0 ? Fmt.Short(prompt, 60) : $"Model from image #{imageId}";
             if (title.Length > 120) title = title.Substring(0, 120);
             options.Title = title;
-            var model = ZettaCatalog.Model(options.Model);
 
             // Placement, resolved now so the job can find the parent later.
             JObject place = Args.Get(input, "place") as JObject;
@@ -245,8 +246,13 @@ namespace Zetta3D.Editor.Agent
             ctx.Status("Checking your plan…");
             _gates ??= await ZettaApi.Entitlements3DAsync();
             _prices ??= await ZettaApi.PricingAsync();
-            if (options.Model == "n25" && _gates?.AllowsZettaN25 == false) throw new ToolException($"The user's plan does not include {model.Label}. Use model n1, or ask them to upgrade.");
-            if (options.Model is "np1" or "np15" && _gates?.AllowsZettaNp1 == false) throw new ToolException($"The user's plan does not include {model.Label}. Use model n1, or ask them to upgrade.");
+            // No engine named: Zetta N3, the newest — or Zetta N2, the one engine a free account runs.
+            options.Model ??= ZettaCatalog.DefaultGenerateModel(_gates);
+            var model = ZettaCatalog.Model(options.Model);
+            if (options.Model is "n25" or "n3" && _gates?.AllowsZettaN25 == false) throw new ToolException($"The user's plan does not include {model.Label}. Use model n2, or ask them to upgrade.");
+            if (options.Model is "np1" or "np15" && _gates?.AllowsZettaNp1 == false) throw new ToolException($"The user's plan does not include {model.Label}. Use model n2, or ask them to upgrade.");
+            if (options.Quality == "low-poly" && !model.LowPoly && model.DetailedGeometry) throw new ToolException($"{model.Label} has no Low-Poly quality. Use high-res or ultra, or model n25.");
+            if (options.PolygonType == "quadrilateral" && !model.QuadAnyBase && !model.LowPoly) throw new ToolException($"{model.Label} makes triangle meshes only. Use triangle.");
             if (options.Quality == "low-poly" && _gates?.AllowsLowPoly == false) throw new ToolException("The user's plan does not include Low-Poly. Use high-res.");
             if (options.PolygonType == "quadrilateral" && _gates?.AllowsQuadMesh == false) throw new ToolException("The user's plan does not include quad meshes. Use triangle.");
 
@@ -268,7 +274,7 @@ namespace Zetta3D.Editor.Agent
                 options.ImageFromPrompt = true;
             }
 
-            var built = ZettaRequests.Build(options, _gates);
+            var built = ZettaRequests.Build(options, ZettaCatalog.GatesFor(_gates, options.Model));
             if (!built.Ok) throw new ToolException(string.Join(" ", built.Problems));
             var price = ZettaRequests.Price(_prices, built, options.Model);
 
@@ -300,10 +306,10 @@ namespace Zetta3D.Editor.Agent
                 ctx.Status("Drawing the reference picture…");
                 var image = await ZettaApi.GenerateImageAsync(prompt, for3D: true);
                 var picture = image?.Images?.FirstOrDefault();
-                if (picture == null || picture.Data.Length == 0) throw new ToolException("The reference picture could not be drawn; try again or use model n1.");
+                if (picture == null || picture.Data.Length == 0) throw new ToolException("The reference picture could not be drawn; try again, or use model n3 or n2, which take the prompt itself.");
                 ctx.Status("Uploading…");
                 options.ImageUrl = (await ZettaApi.UploadAsync(picture.Data, string.IsNullOrEmpty(picture.ContentType) ? "image/png" : picture.ContentType)).FileUrl;
-                built = ZettaRequests.Build(options, _gates);
+                built = ZettaRequests.Build(options, ZettaCatalog.GatesFor(_gates, options.Model));
                 if (!built.Ok) throw new ToolException(string.Join(" ", built.Problems));
             }
 
@@ -330,8 +336,8 @@ namespace Zetta3D.Editor.Agent
         public static string SummarizeGenerate(JObject input)
         {
             var parts = new List<string>();
-            var model = Args.Str(input, "model") ?? "n1";
-            parts.Add(ZettaCatalog.Model(model).Label);
+            var model = Args.Str(input, "model");
+            parts.Add(ZettaCatalog.ModelLabel(string.IsNullOrWhiteSpace(model) ? ZettaCatalog.DefaultGenerateModel(_gates) : model.Trim().ToLowerInvariant()));
             parts.Add(Args.Str(input, "quality") ?? "high-res");
             parts.Add(Args.Str(input, "output") ?? "textured");
             var sb = new StringBuilder(string.Join(" · ", parts));

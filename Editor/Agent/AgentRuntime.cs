@@ -42,6 +42,8 @@ namespace Zetta3D.Editor.Agent
             ZettaJobs.Finished += OnJobFinished;
             Pipelines.RunFollower.RunFinished += OnPipelineRunFinished;
             Pipelines.RunFollower.RunNeedsUser += run => OnPipelineRunFinished(run, null);
+            // Holds a reload cut short: nothing of this domain is running yet, so none is wanted.
+            ReleaseAutoRefresh();
             EditorApplication.delayCall += ResumeAfterReload;
         }
 
@@ -102,6 +104,13 @@ namespace Zetta3D.Editor.Agent
                 // Each tag by its name: "@MainMenuController.cs", "@Player/Camera" → "@Camera".
                 foreach (var line in m.Groups[1].Value.Split('\n'))
                 {
+                    // A library picture or model by its label: "Picture: red car", "Model: Crate".
+                    var library = System.Text.RegularExpressions.Regex.Match(line, "^\\s*-\\s*library (picture|3D model)\\s+\"([^\"]+)\"");
+                    if (library.Success)
+                    {
+                        extras.Add((library.Groups[1].Value == "picture" ? "Picture: " : "Model: ") + library.Groups[2].Value);
+                        continue;
+                    }
                     var tag = System.Text.RegularExpressions.Regex.Match(line, "^\\s*-\\s*(?:scene object|asset)\\s+\"([^\"]+)\"");
                     if (!tag.Success) continue;
                     var path = tag.Groups[1].Value;
@@ -201,6 +210,7 @@ namespace Zetta3D.Editor.Agent
             }
             if (byUser) ShowChanges();
             FinishOpenText();
+            ReleaseAutoRefresh();
             ReleaseReloadLocks();
             Notify();
 
@@ -283,6 +293,9 @@ namespace Zetta3D.Editor.Agent
                 ["mode"] = ZettaPrefs.AgentMode,
                 ["approval"] = ZettaPrefs.AgentFullAutonomy ? "auto" : "confirm_destructive",
             };
+            // Sent only when the user turned subagents off: without it they are on, and a server from before the
+            // switch refuses a field it does not know.
+            if (!ZettaPrefs.AgentSubagents) body["subagents"] = false;
             // Model and thinking are each Auto on their own: "auto" here lets the server decide the thinking.
             body["thinking"] = ZettaPrefs.AgentThinking;
             // On the user's own key: the provider and model picked in the chat box (the key itself goes in a header).
@@ -521,6 +534,10 @@ namespace Zetta3D.Editor.Agent
                     break;
                 case "done":
                     State.TokensThisSession += evt["tokens"]?.Value<int>() ?? 0;
+                    // The header's AI tokens, live: what the server says is left — or, from a server that does not
+                    // say, what was left less what this request cost. Neither moves on the user's own API key.
+                    if (evt["aiTokens"]?.Type == JTokenType.Integer) ZettaAuth.SetAiTokens(evt["aiTokens"].Value<long>());
+                    else ZettaAuth.SpendAiTokens(evt["charged"]?.Type == JTokenType.Integer ? evt["charged"].Value<long>() : 0);
                     if (evt["stopped"]?.Value<bool>() == true) State.Halted = true;
                     foreach (var id in evt["awaiting"] as JArray ?? new JArray()) awaiting.Add(id.ToString());
                     break;
@@ -578,6 +595,7 @@ namespace Zetta3D.Editor.Agent
             context.AskUser = request => AskUser(request, context.ToolUseId);
 
             LockReload();
+            HoldAutoRefresh();
             try
             {
                 for (var i = results.Count; i < calls.Count; i++)
@@ -648,6 +666,7 @@ namespace Zetta3D.Editor.Agent
             }
             finally
             {
+                ReleaseAutoRefresh();
                 ReleaseReloadLocks();
             }
 
@@ -659,10 +678,9 @@ namespace Zetta3D.Editor.Agent
                 State.Phase = "compiling";
                 State.Items.Add(new ChatItem { Kind = "notice", Text = "Compiling scripts…" });
                 Notify();
-                AssetDatabase.Refresh();
+                CompileWait.Start();
                 // If the new scripts compile, Unity reloads the domain here; ResumeAfterReload picks it up.
-                await WaitForCompilation();
-                if (State.Phase == "compiling") await FinishCompileAndSend();
+                if (await WaitForCompilation(expectCompile: true)) await FinishCompileAndSend();
                 return;
             }
 
@@ -791,20 +809,25 @@ namespace Zetta3D.Editor.Agent
             State.LastScriptResult = -1;
         }
 
-        static async Task WaitForCompilation()
+        /// <summary>
+        /// Waits for the compile (and the reload after it) while the chat is still waiting on it — see CompileWait. False
+        /// when the user stopped, or sent a new message, meanwhile.
+        /// </summary>
+        static async Task<bool> WaitForCompilation(bool expectCompile = false)
         {
-            // Give the refresh a moment to start a compilation, then wait for it (and the import) to finish.
-            var started = DateTime.UtcNow;
-            while ((DateTime.UtcNow - started).TotalSeconds < 1.5 && !EditorApplication.isCompiling)
-                await Task.Delay(100);
-            var settled = DateTime.MinValue;
-            while (true)
-            {
-                if (EditorApplication.isCompiling || EditorApplication.isUpdating) settled = DateTime.MinValue;
-                else if (settled == DateTime.MinValue) settled = DateTime.UtcNow;
-                else if ((DateTime.UtcNow - settled).TotalSeconds > 0.6) return;
-                await Task.Delay(100);
-            }
+            ChatItem slowNotice = null;
+            var settled = await CompileWait.UntilSettled(
+                () => State.Phase == "compiling" && !State.Halted,
+                line =>
+                {
+                    slowNotice = new ChatItem { Kind = "notice", Text = line };
+                    State.Items.Add(slowNotice);
+                    Notify();
+                },
+                expectCompile: expectCompile);
+            // Done after all: the hint has served its turn.
+            if (slowNotice != null && settled && State.Items.Remove(slowNotice)) Notify();
+            return settled && State.Phase == "compiling";
         }
 
         static async void ResumeAfterReload()
@@ -812,8 +835,7 @@ namespace Zetta3D.Editor.Agent
             if (_activeThisDomain || State.Halted) return;
             if (State.Phase == "compiling")
             {
-                await WaitForCompilation();
-                if (State.Phase == "compiling") await FinishCompileAndSend();
+                if (await WaitForCompilation()) await FinishCompileAndSend();
             }
             else if (State.Phase is "streaming" or "sending")
             {
@@ -933,11 +955,33 @@ namespace Zetta3D.Editor.Agent
 
         static void ReleaseReloadLocks()
         {
+            var held = _reloadLocks > 0;
             while (_reloadLocks > 0)
             {
                 EditorApplication.UnlockReloadAssemblies();
                 _reloadLocks--;
             }
+            // A compile asked for while they were locked has not started: wake it, or Unity can sit on it until it next
+            // gets focus (CompileWait). After this frame, so the code that unlocked can ask for its own compile first.
+            if (held) EditorApplication.delayCall += CompileWait.Kick;
+        }
+
+        // While tools run, Unity does not refresh by itself: a script it noticed mid-batch would be a compile asked for
+        // while reloads are locked (CompileWait). What the batch wrote is imported when it is over. The count is kept in
+        // SessionState: Unity's own outlives a domain reload, and one left held would turn auto refresh off for good.
+        const string RefreshHoldsKey = "Zetta3D.Agent.RefreshHolds";
+
+        static void HoldAutoRefresh()
+        {
+            AssetDatabase.DisallowAutoRefresh();
+            SessionState.SetInt(RefreshHoldsKey, SessionState.GetInt(RefreshHoldsKey, 0) + 1);
+        }
+
+        static void ReleaseAutoRefresh()
+        {
+            for (var held = SessionState.GetInt(RefreshHoldsKey, 0); held > 0; held--)
+                AssetDatabase.AllowAutoRefresh();
+            SessionState.EraseInt(RefreshHoldsKey);
         }
 
         /// <summary>An error in the conversation; `code` (a provider_* failure) lets the window offer Open settings.</summary>
@@ -1023,6 +1067,7 @@ namespace Zetta3D.Editor.Agent
             "list_images" => "Looking through your pictures",
             "edit_image" => "Editing a picture",
             "compose_images" => "Composing pictures",
+            "use_picture_tool" => "Using a picture tool",
             "generate_image_with_references" => "Drawing a picture",
             "unity_project_info" => "Reading the project",
             "inspect_gameobject" => "Inspecting an object",

@@ -106,6 +106,26 @@ namespace Zetta3D.Editor.Studio
             Changed?.Invoke();
         }
 
+        /// <summary>
+        /// After a picture on a free account: re-read the image gates, so the free pictures left are counted down.
+        /// Nothing happens on a paid plan, where pictures are not counted.
+        /// </summary>
+        public async Task RefreshImageGatesAsync()
+        {
+            if (Gates2D?.FreeImagesLeft == null || AccountKey == null) return;
+            try
+            {
+                var gates = await ZettaApi.Entitlements2DAsync();
+                if (gates == null) return;
+                Gates2D = gates;
+                Changed?.Invoke();
+            }
+            catch (Exception)
+            {
+                // The count is only a display: the server still refuses a picture over the allowance.
+            }
+        }
+
         /// <summary>After a job is charged: re-read the balance for the header and cost lines.</summary>
         public static void RefreshCredits() => _ = ZettaAuth.RefreshAsync();
     }

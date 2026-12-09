@@ -15,6 +15,8 @@ namespace Zetta3D.Editor.Agent
     /// several, and browsing the user's 2D library. Run here rather than on the server because a picture may be a file
     /// in the project — read from disk and sent up inline, as the Studio does — or one already in the library, sent by id.
     /// Each result is a new library picture: drawn in the chat, remembered for save_image_asset, and named to the model.
+    /// v1.13 (2026-12-09) adds the Image Studio's picture tools — cut out, select, scene, effect, sticker, layers, vector,
+    /// upscale, reframe — as one tool, use_picture_tool, on POST /2d/tools.
     /// </summary>
     public static class ImageTools
     {
@@ -78,6 +80,67 @@ namespace Zetta3D.Editor.Agent
             var result = await ZettaApi.ComposeImagesAsync(prompt, inline, ids, Frame(input), Size(input));
             return await Made(result, input, $"composed from {string.Join(", ", sources.Select(s => s.Label))}", ctx);
         }
+
+        /// <summary>The Image Studio's picture tools by name (protocol v1.13) — the Studio editor's own words for them.</summary>
+        static readonly Dictionary<string, string> PictureTools = new Dictionary<string, string>
+        {
+            ["cutout"] = "a cutout",
+            ["select"] = "a selection edit",
+            ["scene"] = "a new scene",
+            ["effect"] = "an effect",
+            ["sticker"] = "a transparent picture",
+            ["layers"] = "a layer split",
+            ["vector"] = "a vector picture",
+            ["upscale"] = "an upscale",
+            ["reframe"] = "a new aspect ratio",
+        };
+
+        /// <summary>
+        /// One of the Image Studio's picture tools (protocol v1.13) on POST /2d/tools: the picture (and an effect's
+        /// graphic) resolved here as for edit_image, every other field sent as it is — the server checks them, in words.
+        /// </summary>
+        public static async Task<ToolResult> UseTool(JObject input, ToolRunContext ctx)
+        {
+            ZettaTools.RequireSignIn();
+            var tool = (Args.Str(input, "tool") ?? "").Trim();
+            if (!PictureTools.ContainsKey(tool))
+                throw new ToolException($"'tool' must be one of: {string.Join(", ", PictureTools.Keys)}.");
+
+            var body = new JObject { ["tool"] = tool };
+            string label = null;
+            if (Args.Get(input, "image") is JObject imageToken && imageToken.HasValues)
+            {
+                ctx.Status("Reading the picture…");
+                var image = await Resolve(imageToken, ctx);
+                label = image.Label;
+                if (image.Id != null) body["sourcePostId"] = image.Id.Value;
+                else body["image"] = Image(image.Inline);
+            }
+            if (Args.Get(input, "graphic") is JObject graphicToken && graphicToken.HasValues)
+            {
+                var graphic = await Resolve(graphicToken, ctx);
+                if (graphic.Id != null) body["graphicPostId"] = graphic.Id.Value;
+                else body["graphic"] = Image(graphic.Inline);
+            }
+            foreach (var key in new[] { "target", "action", "instruction", "scene", "description", "size", "placement", "aspectRatio", "resolution" })
+                if (Args.Str(input, key) is { } value && value.Trim().Length > 0) body[key] = value.Trim();
+            if (Args.Get(input, "names") is JArray names && names.Count > 0) body["names"] = names;
+
+            ctx.Status($"Making {PictureTools[tool]}…");
+            var result = await ZettaApi.PictureToolAsync(body);
+            var what = label != null ? $"{PictureTools[tool]} of {label}" : PictureTools[tool];
+            if (result?.Layers is { Count: > 0 } layers)
+                what += $" — {layers.Count} layers, back to front: {string.Join(", ", layers)} (the chat shows the first; every layer is a picture of the same image id)";
+            if (result != null) what += $"; counted as {Fmt.Plural(result.Pictures, "picture", "pictures")}";
+            var frame = new JObject
+            {
+                ["aspectRatio"] = result?.AspectRatio ?? Args.Str(input, "aspectRatio") ?? "1:1",
+                ["resolution"] = "1K",
+            };
+            return await Made(result, frame, what, ctx, result?.Resolution);
+        }
+
+        static JObject Image(InlineImage image) => new JObject { ["data"] = image.Data, ["contentType"] = image.ContentType };
 
         public static async Task<ToolResult> List(JObject input, ToolRunContext ctx)
         {
@@ -224,7 +287,7 @@ namespace Zetta3D.Editor.Agent
         // ─── The result ──────────────────────────────────────────────────────────
 
         /// <summary>A new library picture: drawn in the chat, its link remembered, its id told to the model.</summary>
-        static async Task<ToolResult> Made(ImageResult result, JObject input, string what, ToolRunContext ctx)
+        static async Task<ToolResult> Made(ImageResult result, JObject input, string what, ToolRunContext ctx, string size = null)
         {
             if (result?.Images == null || result.Images.Count == 0)
                 return ToolResult.Error(string.IsNullOrWhiteSpace(result?.Text) ? "No picture came back. Try describing it differently." : result.Text.Trim());
@@ -241,9 +304,9 @@ namespace Zetta3D.Editor.Agent
                 // The picture is in the library either way; only the chat preview is missing.
             }
             var ok = ToolResult.Ok(
-                $"Made image #{id} ({Frame(input)}, {Size(input)}), {what}. It is in the user's 2D library and shown to them. " +
+                $"Made image #{id} ({Frame(input)}, {size ?? Size(input)}), {what}. It is in the user's 2D library and shown to them. " +
                 $"Use imageId {id} with save_image_asset to put it in the project (replace: true to overwrite a project file), " +
-                "with edit_image or compose_images to change it further, or with generate_3d_model or process_model.");
+                "with edit_image, compose_images or use_picture_tool to change it further, or with generate_3d_model or process_model.");
             ok.ShowImageId = id;
             ok.ShowImageUrl = url;
             return ok;
@@ -261,6 +324,12 @@ namespace Zetta3D.Editor.Agent
                     return $"Editing {SourceLabel(Args.Get(i, "image"))}";
                 case "compose_images":
                     return $"Composing {(Args.Get(i, "images") as JArray)?.Count ?? 0} pictures";
+                case "use_picture_tool":
+                {
+                    var tool = Args.Str(i, "tool") ?? "";
+                    var made = PictureTools.TryGetValue(tool, out var w) ? w : "a picture";
+                    return Args.Get(i, "image") is JObject ? $"Making {made} of {SourceLabel(Args.Get(i, "image"))}" : $"Making {made}";
+                }
                 case "list_images":
                     var search = Args.Str(i, "search");
                     return string.IsNullOrWhiteSpace(search) ? "Browsing your pictures" : $"Searching your pictures for \"{Fmt.Short(search, 50)}\"";

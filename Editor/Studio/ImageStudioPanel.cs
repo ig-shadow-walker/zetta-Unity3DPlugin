@@ -16,8 +16,10 @@ namespace Zetta3D.Editor.Studio
     public class ImageStudioPanel : StudioPanel
     {
         const int MaxPrompt = 5000;
-        const string EditLock = "Editing and composing are available on a paid plan. Generating stays free.";
-        const string FourKLock = "4K is available on a paid plan. 1K and 2K stay free.";
+        const string EditLock = "Editing and composing are available on a paid plan.";
+        const string FourKLock = "4K is available on a paid plan.";
+        const string FreeSizeLock = "2K and 4K pictures come with a plan. Free accounts make pictures at 1K.";
+        const string FreeUsed = "You have used your free pictures. Choose a plan for unlimited pictures at zetta3d.ai/pricing.";
 
         static readonly string[] Ratios = { "9:16", "2:3", "3:4", "4:5", "1:1", "5:4", "4:3", "3:2", "16:9", "21:9" };
         static readonly string[] RatioLabels = { "9:16 · Story", "2:3", "3:4", "4:5 · Post", "1:1 · Square", "5:4", "4:3", "3:2", "16:9 · Wide", "21:9 · Cinema" };
@@ -52,6 +54,7 @@ namespace Zetta3D.Editor.Studio
         ImageList _composeSources;
         ZettaUI.Segmented _resolutionSwitch;
         Label _resolutionHint;
+        Label _freeLine;
         VisualElement _modelBox;
         PopupField<string> _modelField;
         Button _submit;
@@ -150,6 +153,9 @@ namespace Zetta3D.Editor.Studio
             var footer = new VisualElement().Classes("z-footer");
             _error = new Label().Classes("z-error").Visible(false);
             footer.Add(_error);
+            // A free account's pictures (generate, edit and compose alike): how many of its free ones are left.
+            _freeLine = ZettaUI.Hint("").Visible(false);
+            footer.Add(_freeLine);
             _submit = ZettaUI.Button("Generate image", () => _ = Submit(), "z-button--signal", "z-button--wide");
             footer.Add(_submit);
             root.Add(footer);
@@ -199,21 +205,30 @@ namespace Zetta3D.Editor.Studio
             _modelBox.Add(_modelField);
         }
 
+        /// <summary>Why the plan cannot make this size (a free account's 1K cap, or 4K), or null.</summary>
+        string PlanSizeLock(string size)
+        {
+            var max = Ctx?.Gates2D?.MaxImageResolution;
+            var cap = string.IsNullOrEmpty(max) ? -1 : Array.IndexOf(ZettaCatalog.Resolutions, max.ToUpperInvariant());
+            if (cap >= 0 && Array.IndexOf(ZettaCatalog.Resolutions, size) > cap) return FreeSizeLock;
+            if (size == "4K" && Ctx?.Gates2D?.Allows4kImages == false) return FourKLock;
+            return null;
+        }
+
         void SyncResolution()
         {
             var supported = ActiveModel?.Resolutions;
-            var fourKLocked = Ctx?.Gates2D?.Allows4kImages == false;
             string hint = null;
             foreach (var size in ZettaCatalog.Resolutions)
             {
                 string reason = null;
                 if (supported is { Count: > 0 } && !supported.Contains(size)) reason = $"Not available on {ActiveModel.Label}.";
-                else if (size == "4K" && fourKLocked) reason = FourKLock;
+                else reason = PlanSizeLock(size);
                 _resolutionSwitch.SetOptionEnabled(size, reason == null, reason);
-                if (reason != null && size == "4K") hint = reason;
+                if (reason != null && hint == null && PlanSizeLock(size) != null) hint = reason;
             }
             // A size the model or plan cannot make moves to the largest one it can.
-            var allowed = ZettaCatalog.Resolutions.Where(s => (supported is not { Count: > 0 } || supported.Contains(s)) && !(s == "4K" && fourKLocked)).ToList();
+            var allowed = ZettaCatalog.Resolutions.Where(s => (supported is not { Count: > 0 } || supported.Contains(s)) && PlanSizeLock(s) == null).ToList();
             if (allowed.Count > 0 && !allowed.Contains(_resolution))
             {
                 _resolution = allowed.Last();
@@ -227,6 +242,8 @@ namespace Zetta3D.Editor.Studio
 
         string Prompt => (_prompt?.value ?? "").Trim();
         bool EditLocked => Ctx?.Gates2D?.AllowsImageEditing == false;
+        /// <summary>A free account with none of its free pictures left (null = a paid plan, or not loaded).</summary>
+        bool FreeUsedUp => Ctx?.Gates2D?.FreeImagesLeft is { } left && left <= 0;
 
         void Sync()
         {
@@ -254,12 +271,19 @@ namespace Zetta3D.Editor.Studio
 
             _submit.text = _busy ? (_mode == "generate" ? "Generating…" : "Working…")
                 : _mode switch { "edit" => "Edit image", "compose" => "Compose image", _ => "Generate image" };
+            var freeLeft = Ctx?.Gates2D?.FreeImagesLeft;
+            _freeLine.text = freeLeft is { } n
+                ? n > 0 ? $"{n} of {Ctx.Gates2D.FreeImageLimit ?? 10} free pictures left" : FreeUsed
+                : "";
+            _freeLine.Visible(freeLeft != null);
             var ready = Prompt != "" && !_busy
+                        && !FreeUsedUp
                         && !(editing && EditLocked)
                         && (_mode != "edit" || _editSource.Items.Count == 1)
                         && (_mode != "compose" || _composeSources.Items.Count >= 2);
             _submit.SetEnabled(ready);
-            _submit.tooltip = editing && EditLocked ? EditLock
+            _submit.tooltip = FreeUsedUp ? FreeUsed
+                : editing && EditLocked ? EditLock
                 : Prompt == "" ? "Write a prompt first."
                 : _mode == "edit" && _editSource.Items.Count != 1 ? "Add the image to edit."
                 : _mode == "compose" && _composeSources.Items.Count < 2 ? "Add at least two images."
@@ -288,7 +312,9 @@ namespace Zetta3D.Editor.Studio
         {
             if (_busy || !_submit.enabledSelf) return;
             var prompt = Prompt;
-            var resolution = _resolution == "4K" && Ctx?.Gates2D?.Allows4kImages == false ? "2K" : _resolution;
+            // Never ask for a size the plan refuses: the largest it allows instead.
+            var resolution = PlanSizeLock(_resolution) == null ? _resolution
+                : ZettaCatalog.Resolutions.LastOrDefault(s => PlanSizeLock(s) == null) ?? "1K";
             _busy = true;
             ShowError(null);
             Sync();
@@ -328,11 +354,14 @@ namespace Zetta3D.Editor.Studio
                     });
                 RenderResults();
                 StudioContext.RefreshCredits();
+                _ = Ctx?.RefreshImageGatesAsync();
                 _ = LoadHistory();
             }
             catch (ZettaApiException e)
             {
                 ShowError(ZettaCatalog.Explain(e));
+                // The server counted differently (a picture made elsewhere): re-read how many are left.
+                if (e.Code == "FREE_IMAGES_USED") _ = Ctx?.RefreshImageGatesAsync();
             }
             catch (Exception e)
             {

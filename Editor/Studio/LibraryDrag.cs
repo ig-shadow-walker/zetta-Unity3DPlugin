@@ -15,7 +15,8 @@ namespace Zetta3D.Editor.Studio
     [InitializeOnLoad]
     public static class LibraryDrag
     {
-        const string DataKey = "Zetta3D.Generation";
+        /// <summary>A library model on the drag — read by the Scene view, the Hierarchy and the Agent's chat.</summary>
+        public const string DataKey = "Zetta3D.Generation";
 
         static LibraryDrag()
         {

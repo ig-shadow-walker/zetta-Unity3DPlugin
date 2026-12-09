@@ -1,5 +1,52 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Agent: **your chats and your library on either side of the conversation**, as in Agent 3D on zetta3d.ai.
+  **Chats** (left) lists your conversations in this project, with a search, and stays open beside the chat instead
+  of folding over it; **Library** (right) shows your 3D models and pictures. Drag a model or picture onto the chat —
+  or pick several and drag them together — and it's tagged in your message by its id, so the agent can edit it,
+  build 3D from it, import, place or finish it without looking it up. Models also drop into the Scene view and the
+  Hierarchy, and a model dragged from the 3D Studio's library onto the chat is tagged too. Both columns open and
+  close from the toolbar and are remembered; in a narrow window they open over the chat.
+- Agent: **the Image Studio's picture tools.** Ask the agent to cut out a sprite or prop, remove or replace one part of
+  a picture, put it in a new scene, add lighting or a logo, make a transparent picture from words, split a picture
+  into layers, turn it into a vector, upscale a texture to 2K, 4K or 8K, or give a picture another aspect ratio — on a
+  picture in your project, one you attached, or one in your library. Each result is a new picture in your library,
+  shown in the chat with **Save to project**; your project file is untouched until you save. Counted in pictures as
+  on zetta3d.ai.
+- Agent: **turn subagents off.** A new menu under the message box, beside the thinking level, says **Subagents**;
+  pick **No subagents** and the agent does all of the work itself — exploring, reviewing, and the System Creator's
+  testing too. It applies from your next message and is remembered. With it on, nothing changes: each subagent's
+  model is still picked for its job. The same switch is in the **⋯** menu.
+- **AI tokens in the header.** Beside your credits, on every tab, the window now shows the AI tokens left on your
+  account (for example *1.84M AI tokens*; hover it for the exact number). It counts down as the agent works, after
+  each step it sends, and turns amber when none are left. On your own API key it does not move.
+- **Zetta N3 in Generate 3D**, our newest engine: sharper detail and 8K textures. On a paid plan it is the engine
+  Generate 3D offers, and it opens on it; on a free plan Generate 3D runs on **Zetta N2**, with N3 shown beside it as
+  the upgrade. N3 takes a prompt as it is — no picture is drawn first — a picture or several views; High or Ultra
+  quality (up to 5,000,000 polygons with Ultra); Standard, Detailed or 8K textures; PBR; and a segmented mesh. New
+  with it: **Leave out** (things the model should not make, when generating from a prompt alone) and **Upscale small
+  pictures**. No low-poly quality or quads on N3. The agent can generate on `n3` and `n2` too; with no engine named it uses N3, or N2 on a free plan.
+- Generate 3D: **Fast texture** in the advanced controls — the standard texture made faster, at a little less detail.
+- **Free accounts get what they get on zetta3d.ai.** Generate 3D on **Zetta N2** from your free credits — text, a
+  picture or all four views, High or Ultra, with your own polygon count. In Image Studio, your **10 free pictures**
+  (generate, edit and compose, Flash at 1K), with how many are left under the button. The agent works while your free
+  AI tokens last.
+
+### Fixed
+- Agent: **no more hanging on "Compiling scripts…"** until you clicked another app and came back to Unity. Unity
+  could hold a compile the agent asked for while it was still working, and only pick it up when it got focus back.
+  The agent now starts the compile itself once its step is over, and wakes it if Unity still sits on it. If a
+  compile really does take long, the chat says so and what to do.
+- Agent: **it stops after ten failed tries.** A fix it could not get right — a play test that kept failing, scripts
+  that kept not compiling — could go round and round until your AI tokens ran out. Now, after seven failed tries it is
+  told to step back and find the cause instead of trying the same thing again; after ten it stops and tells you what is
+  still wrong, what it tried and what it would try next, and asks how to go on. A very long job also stops to check in
+  with you, after sixty rounds with the Editor. Reply *carry on* — or with a hint — and it starts counting again. A
+  subagent stops after six failed tries and reports back.
+
 ## [0.7.9] - 2026-12-06
 
 ### Added

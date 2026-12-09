@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Zetta3D.Editor
@@ -23,6 +24,10 @@ namespace Zetta3D.Editor
             public bool ImageTuning;
             public bool Parts;
             public bool BarePrompt;
+            /// <summary>Enlarges a small input picture before building (Zetta N3 only, 2026-12-08).</summary>
+            public bool Upscale;
+            /// <summary>Takes a negative prompt — what to leave out — with a prompt alone (Zetta N3 only, 2026-12-08).</summary>
+            public bool NegativePrompt;
         }
 
         public static readonly ModelInfo N1 = new ModelInfo
@@ -34,6 +39,27 @@ namespace Zetta3D.Editor
         {
             Id = "n25", Label = "Zetta N2.5", Blurb = "Highest quality of mesh and texture", Paid = true, LowPoly = true,
             QuadAnyBase = true, DetailedGeometry = true, DetailedTexture = true, ImageTuning = true, Parts = true,
+        };
+
+        /// <summary>
+        /// Zetta N2 (2026-11-29): the engine a free account generates on. Text (sent as text — no picture is drawn
+        /// first), a picture or views; High or Ultra; no low-poly, quads, parts, texture bands or tuning options.
+        /// </summary>
+        public static readonly ModelInfo N2 = new ModelInfo
+        {
+            Id = "n2", Label = "Zetta N2", Blurb = "Text, image and multi-view to 3D", DetailedGeometry = true, BarePrompt = true,
+        };
+
+        /// <summary>
+        /// Zetta N3 (2026-12-08): the newest Generate 3D engine, paid plans only. Text (sent as text — no picture is
+        /// drawn first), a picture or views; High or Ultra; Standard / Detailed / 8K textures; parts; the tuning
+        /// options plus Upscale and a negative prompt. No low-poly rung and no quads.
+        /// </summary>
+        public static readonly ModelInfo N3 = new ModelInfo
+        {
+            Id = "n3", Label = "Zetta N3", Blurb = "Our newest engine: sharper detail, 8K textures", Paid = true,
+            DetailedGeometry = true, DetailedTexture = true, ExtremeTexture = true, ImageTuning = true, Parts = true,
+            BarePrompt = true, Upscale = true, NegativePrompt = true,
         };
 
         public static readonly ModelInfo Np1 = new ModelInfo
@@ -48,12 +74,55 @@ namespace Zetta3D.Editor
             DetailedTexture = true, ExtremeTexture = true, ImageTuning = true,
         };
 
-        public static readonly ModelInfo[] GenerateModels = { N1, N25 };
+        /// <summary>
+        /// Every engine that belongs to the Generate 3D tab (the web's GENERATE_TAB_MODELS) — what a fork is routed
+        /// by. Which of them the tab actually lists is <see cref="OfferedGenerateModels"/>.
+        /// </summary>
+        public static readonly ModelInfo[] GenerateModels = { N25, N3, N2 };
         public static readonly ModelInfo[] SmartModels = { Np1, Np15 };
+
+        /// <summary>
+        /// The engines Generate 3D lists (the web's offeredGenerateModels, Aryan 2026-12-08): a paid plan gets Zetta N3
+        /// alone; an unpaid account gets Zetta N2, its one engine, with N3 shown locked beside it as the upgrade.
+        /// Unknown (plan not loaded yet) counts as paid. The list only: the API still takes N2.5 and N2 by name.
+        /// </summary>
+        public static ModelInfo[] OfferedGenerateModels(ThreeDEntitlements gates) =>
+            IsUnpaid(gates) ? new[] { N2, N3 } : new[] { N3 };
+
+        /// <summary>The engine Generate 3D opens on (the web's defaultModelFor): N3 on a paid plan, N2 on an unpaid one.</summary>
+        public static string DefaultGenerateModel(ThreeDEntitlements gates) => IsUnpaid(gates) ? N2.Id : N3.Id;
+
+        /// <summary>No paid plan — read off allowsPrivateGenerations, false exactly for no plan and free.</summary>
+        public static bool IsUnpaid(ThreeDEntitlements gates) => gates != null && gates.AllowsPrivateGenerations == false;
+
+        /// <summary>
+        /// The plan as it reads on this engine (the web's entitlementsForModel / viewCapFor). On Zetta N2 every plan gets
+        /// both quality rungs, Ultra, a count of its own and all four views, as the server allows; quads, privacy and
+        /// everything else stay the plan's. Any other engine: the plan as it is.
+        /// </summary>
+        public static ThreeDEntitlements GatesFor(ThreeDEntitlements gates, string model)
+        {
+            if (gates == null || model != N2.Id) return gates;
+            return new ThreeDEntitlements
+            {
+                MaxMultiViewImages = Math.Max(gates.MaxMultiViewImages ?? 0, 4),
+                AllowsLowPoly = true,
+                AllowsQuadMesh = gates.AllowsQuadMesh,
+                AllowsCustomFaceCount = true,
+                MaxFaceCount = Math.Max(gates.MaxFaceCount ?? 0, 1_000_000),
+                AllowsZettaN25 = gates.AllowsZettaN25,
+                AllowsZettaNp1 = gates.AllowsZettaNp1,
+                AllowsPostProcess = gates.AllowsPostProcess,
+                AllowsPrivateGenerations = gates.AllowsPrivateGenerations,
+                MaxConcurrentJobs = gates.MaxConcurrentJobs,
+            };
+        }
 
         public static ModelInfo Model(string id) => id switch
         {
             "n25" => N25,
+            "n3" => N3,
+            "n2" => N2,
             "np1" => Np1,
             "np15" => Np15,
             _ => N1,
@@ -68,6 +137,8 @@ namespace Zetta3D.Editor
         {
             "n1" => "Zetta N1",
             "n25" => "Zetta N2.5",
+            "n2" => "Zetta N2",
+            "n3" => "Zetta N3",
             "np1" => "Zetta Np1",
             "np15" => "Zetta Np1.5",
             "r1" => "Zetta R1",
@@ -85,6 +156,11 @@ namespace Zetta3D.Editor
                     if (quality == "low-poly") return quads ? (500, 10_000) : (1_000, 20_000);
                     if (quality == "ultra") return quads ? (1_000, 150_000) : (1_000, 2_000_000);
                     return quads ? (1_000, 150_000) : (1_000, 1_000_000);
+                case "n3":
+                    // Triangles only; no low-poly rung. 20,000 is the engine's recommended minimum.
+                    return quality == "ultra" ? (20_000, 5_000_000) : (20_000, 2_000_000);
+                case "n2":
+                    return quality == "ultra" ? (1_000, 2_000_000) : (1_000, 1_000_000);
                 case "np1":
                     return (48, 20_000);
                 case "np15":
@@ -108,6 +184,9 @@ namespace Zetta3D.Editor
         public static int FacePreset(string model, string quality, bool quads) => model switch
         {
             "n25" => FaceRange(model, quality, quads).max,
+            // N3 opens below its ceilings (the web's defaultByQuality): 1,000,000 on High, 2,000,000 on Ultra.
+            "n3" => quality == "ultra" ? 2_000_000 : 1_000_000,
+            "n2" => FaceRange(model, quality, quads).max,
             "np1" => 20_000,
             "np15" => quads ? 25_000 : 50_000,
             _ => FacePreset(quality),

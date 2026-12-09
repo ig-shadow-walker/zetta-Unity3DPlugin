@@ -41,6 +41,9 @@ namespace Zetta3D.Editor
         };
 
         public bool IsFree => PaymentPlan is null or "" or "none" or "free";
+
+        /// <summary>AI tokens the account can spend. A free account spends only the ones it was given at sign-up.</summary>
+        public long AiTokensLeft => Math.Max(0, IsFree ? Credits.Ai.Bonus : Credits.Ai.Total);
     }
 
     public class ThreeDEntitlements
@@ -62,6 +65,12 @@ namespace Zetta3D.Editor
         [JsonProperty("allowsImageEditing")] public bool? AllowsImageEditing;
         [JsonProperty("allows4kImages")] public bool? Allows4kImages;
         [JsonProperty("allowsProImageModel")] public bool? AllowsProImageModel;
+        /// <summary>The largest picture the plan makes ("1K" on a free account), or null for no cap.</summary>
+        [JsonProperty("maxImageResolution")] public string MaxImageResolution;
+        /// <summary>A free account's picture allowance (10), or null on a paid plan (unlimited).</summary>
+        [JsonProperty("freeImageLimit")] public int? FreeImageLimit;
+        /// <summary>How many of the free pictures are left, or null on a paid plan (unlimited).</summary>
+        [JsonProperty("freeImagesLeft")] public int? FreeImagesLeft;
     }
 
     public class PriceItem
@@ -300,6 +309,19 @@ namespace Zetta3D.Editor
         [JsonProperty("images")] public List<GeneratedImage> Images = new List<GeneratedImage>();
         [JsonProperty("text")] public string Text;
         [JsonProperty("model")] public string Model;
+    }
+
+    /// <summary>POST /2d/tools' answer (2026-12-09): an image answer, plus what the picture tool made and counted.</summary>
+    public class PictureToolResult : ImageResult
+    {
+        [JsonProperty("tool")] public string Tool;
+        [JsonProperty("prompt")] public string Prompt;
+        [JsonProperty("aspectRatio")] public string AspectRatio;
+        [JsonProperty("resolution")] public string Resolution;
+        /// <summary>A layer split's layer names, one per picture, back to front. Null for every other tool.</summary>
+        [JsonProperty("layers")] public List<string> Layers;
+        /// <summary>How many pictures it counted as.</summary>
+        [JsonProperty("pictures")] public int Pictures;
     }
 
     public class ImageModel

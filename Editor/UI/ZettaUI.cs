@@ -367,6 +367,13 @@ namespace Zetta3D.Editor
                 var user = ZettaAuth.User;
                 account.Add(Chip(user.PlanLabel, "signal"));
                 account.Add(Chip($"{user.Credits.ThreeD.Total:N0} credits"));
+                var left = ZettaAuth.AiTokens;
+                var tokens = Chip($"{Compact(left)} AI tokens", left > 0 ? null : "amber");
+                tokens.name = "header-ai-tokens";
+                tokens.tooltip = left > 0
+                    ? $"{left:N0} AI tokens left on your Zetta account. The agent uses them as it works — on your own API key it uses none."
+                    : "No AI tokens left on your Zetta account. Get more at zetta3d.ai/pricing, or run the agent on your own API key.";
+                account.Add(tokens);
                 var menu = Button("⋯", null, "z-button--ghost", "z-button--small");
                 menu.clicked += () =>
                 {
@@ -386,7 +393,23 @@ namespace Zetta3D.Editor
 
             Render();
             WhileOnScreen(header, h => ZettaAuth.Changed += h, h => ZettaAuth.Changed -= h, Render);
+            // The agent spends AI tokens as it works: the chip follows without the account being read again.
+            WhileOnScreen(header, h => ZettaAuth.AiTokensChanged += h, h => ZettaAuth.AiTokensChanged -= h, Render);
             return header;
+        }
+
+        /// <summary>
+        /// A big count in a few characters — 9,432 · 84.3K · 843K · 1.84M · 18.4M · 184M — cut, never rounded up, so it
+        /// does not show more than there is.
+        /// </summary>
+        public static string Compact(long count)
+        {
+            if (count < 10_000) return count.ToString("N0");
+            var (unit, suffix) = count < 1_000_000 ? (1_000d, "K") : count < 1_000_000_000 ? (1_000_000d, "M") : (1_000_000_000d, "B");
+            var value = count / unit;
+            var places = value < 10 ? 2 : value < 100 ? 1 : 0;
+            var scale = Math.Pow(10, places);
+            return (Math.Floor(value * scale) / scale).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + suffix;
         }
 
         /// <summary>Highlights the header tab for the page shown (a <see cref="ZettaWindow"/> page id).</summary>

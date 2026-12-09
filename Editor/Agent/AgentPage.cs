@@ -101,6 +101,15 @@ namespace Zetta3D.Editor.Agent
             if (!_dirty || _list == null) return;
             _dirty = false;
             RenderTranscript();
+            // The chats list follows the conversation: a new chat appears in it, and a title arrives after a turn.
+            var session = AgentRuntime.State.SessionId;
+            var busy = AgentRuntime.Busy;
+            if (session != _listedSession || (_listedBusy && !busy))
+            {
+                _listedSession = session;
+                if (IsShown(_historyPanel)) _ = LoadHistory();
+            }
+            _listedBusy = busy;
         }
 
         protected override VisualElement BuildContent()
@@ -114,54 +123,74 @@ namespace Zetta3D.Editor.Agent
         {
             var shell = new VisualElement { style = { flexGrow = 1 } };
 
-            // Toolbar: history, new chat, memory, settings.
+            // Toolbar: chats, new chat, memory, library, settings.
             var bar = new VisualElement().Classes("z-row");
             bar.style.paddingLeft = 14;
             bar.style.paddingRight = 14;
             bar.style.paddingTop = 6;
             bar.style.paddingBottom = 6;
-            _historyButton = ZettaUI.Button("History", ToggleHistory, "z-button--ghost", "z-button--small");
-            _historyButton.tooltip = "Your conversations in this project";
+            _historyButton = ZettaUI.Button("Chats", () => ToggleSide(_historyPanel), "z-button--ghost", "z-button--small");
+            _historyButton.tooltip = "Your conversations in this project, beside the chat";
             bar.Add(_historyButton);
-            bar.Add(ZettaUI.Button("New chat", () =>
-            {
-                AgentRuntime.NewChat();
-                RenderTranscript();
-            }, "z-button--ghost", "z-button--small"));
+            bar.Add(ZettaUI.Button("New chat", StartNewChat, "z-button--ghost", "z-button--small"));
             bar.Add(ZettaUI.Spacer());
             _memoryButton = ZettaUI.Button("Memory", ToggleMemory, "z-button--ghost", "z-button--small");
             _memoryButton.tooltip = "What the agent remembers about this project, and its brief";
             bar.Add(_memoryButton);
+            _libraryButton = ZettaUI.Button("Library", () => ToggleSide(_library), "z-button--ghost", "z-button--small");
+            _libraryButton.tooltip = "Your 3D models and pictures, beside the chat — drag them into a message";
+            bar.Add(_libraryButton);
             var settings = ZettaUI.Button("⚙", null, "z-button--ghost", "z-button--small");
             settings.clicked += ShowSettings;
             bar.Add(settings);
             shell.Add(bar);
 
-            _historyPanel = new VisualElement().Classes("z-side-panel").Visible(false);
-            shell.Add(_historyPanel);
+            /*
+             * THE CHAT BETWEEN ITS TWO SIDES (as Agent 3D on zetta3d.ai): the conversations on the left, the library on
+             * the right — each opened and closed from the toolbar, and remembered. In a window too narrow for all
+             * three, a side opens over the chat instead and closes again once it has been used.
+             */
+            _body = new VisualElement().Classes("z-agent-body");
+            shell.Add(_body);
+
+            _historyPanel = new VisualElement().Classes("z-agent-side", "z-agent-sessions").Visible(false);
+            BuildSessions();
+            _body.Add(_historyPanel);
+
+            var chat = new VisualElement().Classes("z-agent-main");
+            _body.Add(chat);
+
+            _library = new AgentLibraryPanel().Visible(false);
+            _library.AddToChat += AddLibraryItems;
+            _library.CloseRequested += () => CloseSide(_library);
+            _library.Notified += message => ShowNotification(new GUIContent(message));
+            _body.Add(_library);
+            _body.RegisterCallback<GeometryChangedEvent>(e => FitSides(e.newRect.width));
 
             _memoryPanel = new VisualElement().Classes("z-side-panel").Visible(false);
             _memoryPanel.style.maxHeight = 360;
-            shell.Add(_memoryPanel);
+            chat.Add(_memoryPanel);
 
             _scroll = new ScrollView(ScrollViewMode.Vertical).Classes("z-scroll", "z-chat");
             // A running step's dot breathes: the class flips every half second and USS eases the change.
             _scroll.schedule.Execute(() => _scroll.ToggleInClassList("z-pulse")).Every(520);
             _list = new VisualElement();
             _scroll.Add(_list);
-            shell.Add(_scroll);
+            chat.Add(_scroll);
 
             _phase = new Label().Classes("z-hint", "z-agent-phase");
-            shell.Add(_phase);
+            chat.Add(_phase);
 
-            shell.Add(BuildComposer());
+            chat.Add(BuildComposer());
 
             // The @ picker floats above the message box, inside the chat.
             _mentionPopup = new MentionPopup();
             _mentionPopup.Picked += OnMentionPicked;
             _mentionPopup.Closed += () => _mentionStart = -1;
-            shell.Add(_mentionPopup);
-            RegisterDrop(shell);
+            chat.Add(_mentionPopup);
+            // Drops land on the chat column: a drag that ends on the library or the chats list is not a tag.
+            RegisterDrop(chat);
+            ApplySides();
             RenderTranscript();
             // Tags sent here before the chat existed ("Add to Zetta Agent" with the window closed, or before sign-in).
             shell.schedule.Execute(TakePending);
@@ -171,6 +200,9 @@ namespace Zetta3D.Editor.Agent
         static readonly List<string> Autonomy = new List<string> { "ask", "full" };
         static readonly List<string> AutonomyLabels = new List<string> { "Ask first", "Full autonomy" };
         PopupField<string> _autonomy;
+        static readonly List<string> Subagents = new List<string> { "on", "off" };
+        static readonly List<string> SubagentLabels = new List<string> { "Subagents", "No subagents" };
+        PopupField<string> _subagents;
 
         VisualElement BuildComposer()
         {
@@ -253,6 +285,19 @@ namespace Zetta3D.Editor.Agent
             RebuildPickers();
 
             var options = new VisualElement().Classes("z-composer-group");
+            // Beside the thinking menu: whether the agent may hand work to helpers. Their models are picked for them.
+            _subagents = new PopupField<string>(Subagents, ZettaPrefs.AgentSubagents ? 0 : 1,
+                v => SubagentLabels[Subagents.IndexOf(v)], v => SubagentLabels[Subagents.IndexOf(v)]);
+            _subagents.name = "composer-subagents";
+            _subagents.AddToClassList("z-composer-popup");
+            _subagents.AddToClassList("z-composer-subagents");
+            SyncSubagents();
+            _subagents.RegisterValueChangedCallback(e =>
+            {
+                ZettaPrefs.AgentSubagents = e.newValue == "on";
+                SyncSubagents();
+            });
+            options.Add(_subagents);
             _autonomy = new PopupField<string>(Autonomy, Math.Max(0, Autonomy.IndexOf(ZettaPrefs.AgentAutonomy)),
                 v => AutonomyLabels[Autonomy.IndexOf(v)], v => AutonomyLabels[Autonomy.IndexOf(v)]);
             _autonomy.AddToClassList("z-composer-popup");
@@ -270,7 +315,7 @@ namespace Zetta3D.Editor.Agent
             var hint = new Label("⇧↵ new line").Classes("z-composer-hint");
             bar.Add(hint);
             // The pickers fill a narrow window: the hint goes before Send would wrap onto a line of its own.
-            bar.RegisterCallback<GeometryChangedEvent>(e => hint.Visible(e.newRect.width >= (_provider != null ? 900 : 760)));
+            bar.RegisterCallback<GeometryChangedEvent>(e => hint.Visible(e.newRect.width >= (_provider != null ? 1020 : 880)));
             _send = ZettaUI.Button("Send", Submit, "z-composer-send");
             bar.Add(_send);
             box.Add(bar);
@@ -414,6 +459,15 @@ namespace Zetta3D.Editor.Agent
             _autonomy.tooltip = full
                 ? "Full autonomy — the agent never asks: it edits, deletes and spends credits on its own, and keeps going until the job is done. Everything in the scene can still be undone."
                 : "Ask first — the agent asks before deleting anything and before spending credits.";
+        }
+
+        void SyncSubagents()
+        {
+            var on = ZettaPrefs.AgentSubagents;
+            _subagents.EnableInClassList("z-composer-subagents--off", !on);
+            _subagents.tooltip = on
+                ? "Subagents — on a bigger job the agent hands parts of it to helpers (an explorer, a reviewer, a tester) that report back. Their models are picked for them."
+                : "No subagents — the agent does all of the work itself. Applies from your next message.";
         }
 
         void InsertNewline()
@@ -597,8 +651,16 @@ namespace Zetta3D.Editor.Agent
         void AddMention(AgentMention mention)
         {
             if (mention == null) return;
-            if (_mentions.All(m => m.Kind != mention.Kind || m.Path != mention.Path)) _mentions.Add(mention);
+            if (_mentions.All(m => m.Key != mention.Key)) _mentions.Add(mention);
             RenderAttachments();
+        }
+
+        /// <summary>Pictures and models from the library beside the chat (double-click, its menu, or Add to chat).</summary>
+        void AddLibraryItems(List<AgentMention> items)
+        {
+            foreach (var item in items) AddMention(item);
+            CloseOverlay();
+            _input?.Focus();
         }
 
         // ─── @ mentions ─────────────────────────────────────────────────────────────
@@ -661,7 +723,7 @@ namespace Zetta3D.Editor.Agent
             _input.SelectRange(start, start);
             _mentionStart = -1;
             _mentionPopup.Close();
-            if (_mentions.All(m => m.Kind != mention.Kind || m.Path != mention.Path)) _mentions.Add(mention);
+            if (_mentions.All(m => m.Key != mention.Key)) _mentions.Add(mention);
             RenderAttachments();
             _input.Focus();
         }
@@ -669,13 +731,33 @@ namespace Zetta3D.Editor.Agent
         // ─── Drag and drop ──────────────────────────────────────────────────────────
 
         /// <summary>
+        /// Library pictures and models on the drag — from the library beside the chat (one or several), or a model from
+        /// the 3D Studio's library — or null when the drag is something else.
+        /// </summary>
+        static List<AgentMention> LibraryOnDrag()
+        {
+            // Anything from the Project window, the Hierarchy or the desktop is not a library drag, whatever was left behind.
+            if (DragAndDrop.objectReferences is { Length: > 0 } || DragAndDrop.paths is { Length: > 0 }) return null;
+            if (DragAndDrop.GetGenericData(AgentLibraryPanel.DragKey) is List<AgentMention> items && items.Count > 0) return items;
+            if (DragAndDrop.GetGenericData(Studio.LibraryDrag.DataKey) is Generation generation && AgentMention.Model(generation) is { } model)
+                return new List<AgentMention> { model };
+            return null;
+        }
+
+        /// <summary>
         /// Drops onto the chat: assets from the Project window and objects from the Hierarchy are @-tagged;
-        /// files from Finder / Explorer are attached.
+        /// files from Finder / Explorer are attached; pictures and models from the library are tagged by their id.
         /// </summary>
         void RegisterDrop(VisualElement target)
         {
             target.RegisterCallback<DragUpdatedEvent>(_ =>
             {
+                if (LibraryOnDrag() != null)
+                {
+                    DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+                    _composerBox?.AddToClassList("z-composer-box--drop");
+                    return;
+                }
                 var objects = DragAndDrop.objectReferences;
                 if ((objects == null || objects.Length == 0) && (DragAndDrop.paths == null || DragAndDrop.paths.Length == 0)) return;
                 DragAndDrop.visualMode = objects is { Length: > 0 } ? DragAndDropVisualMode.Link : DragAndDropVisualMode.Copy;
@@ -687,6 +769,15 @@ namespace Zetta3D.Editor.Agent
             {
                 _composerBox?.RemoveFromClassList("z-composer-box--drop");
                 DragAndDrop.AcceptDrag();
+                var library = LibraryOnDrag();
+                if (library != null)
+                {
+                    // Used up: a later drag from the desktop must not read as this one.
+                    DragAndDrop.SetGenericData(AgentLibraryPanel.DragKey, null);
+                    DragAndDrop.SetGenericData(Studio.LibraryDrag.DataKey, null);
+                    AddLibraryItems(library);
+                    return;
+                }
                 var objects = DragAndDrop.objectReferences ?? new UnityEngine.Object[0];
                 var tagged = 0;
                 foreach (var obj in objects)
@@ -760,6 +851,23 @@ namespace Zetta3D.Editor.Agent
             }
             foreach (var mention in _mentions.ToList())
             {
+                if (mention.IsLibrary)
+                {
+                    // A library item: its own picture on the chip, and what the agent is told it is.
+                    var item = AttachmentChip(mention.Name, mention.Kind == "picture"
+                        ? $"Library picture — image #{mention.Id}. The agent can edit it, build 3D from it or save it into the project."
+                        : $"Library 3D model — #{mention.Id}. The agent can import it, place it or finish it.", () =>
+                    {
+                        _mentions.Remove(mention);
+                        RenderAttachments();
+                    });
+                    item.AddToClassList("z-attach-chip--library");
+                    var picture = new VisualElement().Classes("z-attach-thumb");
+                    ZettaUI.LoadInto(picture, mention.ThumbUrl, (mention.Kind == "model" ? "gen-" : "img-") + mention.Id);
+                    item.Insert(0, picture);
+                    _attachments.Add(item);
+                    continue;
+                }
                 var chip = AttachmentChip(mention.Name, mention.IsScene ? $"Scene object {mention.Path}" : mention.Path, () =>
                 {
                     _mentions.Remove(mention);
@@ -1319,6 +1427,19 @@ namespace Zetta3D.Editor.Agent
         VisualElement _historyPanel;
         Button _historyButton;
         Button _memoryButton;
+        Button _libraryButton;
+        AgentLibraryPanel _library;
+        VisualElement _body;
+        /// <summary>Whether the window has room for both sides beside the chat; when not, one side opens over it.</summary>
+        bool _wide = true;
+        /// <summary>In a narrow window, the side open over the chat (or null).</summary>
+        VisualElement _overlay;
+        /// <summary>The conversation the chats list last showed, and whether a turn was running — to know when to refresh it.</summary>
+        long? _listedSession;
+        bool _listedBusy;
+
+        /// <summary>The chat keeps at least this much room with both sides open; narrower, the sides open over it.</summary>
+        const float RoomForBothSides = 880;
 
         static VisualElement StepRow(ChatItem item)
         {
@@ -1431,35 +1552,111 @@ namespace Zetta3D.Editor.Agent
         string _historyFilter = "";
         VisualElement _historyList;
 
-        void ToggleHistory()
+        // ─── The two sides ──────────────────────────────────────────────────────────
+
+        static bool IsShown(VisualElement element) => element != null && element.style.display != DisplayStyle.None;
+
+        /// <summary>A toolbar button: with room, the side opens or closes (and stays so); without, it opens over the chat.</summary>
+        void ToggleSide(VisualElement side)
         {
-            var show = _historyPanel.style.display == DisplayStyle.None;
-            ShowSidePanel(show ? _historyPanel : null);
-            if (show) _ = LoadHistory();
+            if (_wide)
+            {
+                if (side == _historyPanel) ZettaPrefs.AgentShowChats = !ZettaPrefs.AgentShowChats;
+                else ZettaPrefs.AgentShowLibrary = !ZettaPrefs.AgentShowLibrary;
+            }
+            else _overlay = _overlay == side ? null : side;
+            ApplySides();
         }
 
-        /// <summary>One side panel at a time (History or Memory); its toolbar button shows it is open.</summary>
+        /// <summary>A side's ✕.</summary>
+        void CloseSide(VisualElement side)
+        {
+            if (_wide)
+            {
+                if (side == _historyPanel) ZettaPrefs.AgentShowChats = false;
+                else ZettaPrefs.AgentShowLibrary = false;
+            }
+            else if (_overlay == side) _overlay = null;
+            ApplySides();
+        }
+
+        /// <summary>A side open over the chat has done its job (a chat opened, an item added): it gets out of the way.</summary>
+        void CloseOverlay()
+        {
+            if (_wide || _overlay == null) return;
+            _overlay = null;
+            ApplySides();
+        }
+
+        /// <summary>The window was resized: both sides beside the chat when there is room, otherwise over it.</summary>
+        void FitSides(float width)
+        {
+            if (float.IsNaN(width) || width <= 0) return;
+            var wide = width >= RoomForBothSides;
+            if (wide == _wide) return;
+            _wide = wide;
+            _overlay = null;
+            // Posted: the layout is being worked out right now.
+            _body.schedule.Execute(ApplySides);
+        }
+
+        void ApplySides()
+        {
+            if (_body == null) return;
+            ApplySide(_historyPanel, ZettaPrefs.AgentShowChats, _historyButton);
+            ApplySide(_library, ZettaPrefs.AgentShowLibrary, _libraryButton);
+            // Beside the chat: chats first, library last. Over it: the open side is drawn on top of the chat.
+            if (_wide)
+            {
+                _historyPanel.SendToBack();
+                _library.BringToFront();
+            }
+            else _overlay?.BringToFront();
+        }
+
+        void ApplySide(VisualElement side, bool open, Button button)
+        {
+            var shown = _wide ? open : _overlay == side;
+            var opening = shown && !IsShown(side);
+            side.EnableInClassList("z-agent-side--overlay", !_wide);
+            side.Visible(shown);
+            button?.EnableInClassList("z-nav--active", shown);
+            if (!opening) return;
+            if (side == _library) _library.Shown();
+            else _ = LoadHistory();
+        }
+
+        // ─── Memory ─────────────────────────────────────────────────────────────────
+
+        /// <summary>The Memory panel, above the conversation; its toolbar button shows it is open.</summary>
         void ShowSidePanel(VisualElement panel)
         {
-            _historyPanel.Visible(panel == _historyPanel);
             _memoryPanel.Visible(panel == _memoryPanel);
-            _historyButton.EnableInClassList("z-nav--active", panel == _historyPanel);
             _memoryButton.EnableInClassList("z-nav--active", panel == _memoryPanel);
         }
 
-        async Task LoadHistory()
+        // ─── Chats ──────────────────────────────────────────────────────────────────
+
+        void StartNewChat()
         {
-            _historyPanel.Clear();
-            var head = new VisualElement().Classes("z-history-head");
-            head.Add(new Label("Conversations in this project").Classes("z-section-title", "z-grow"));
-            head.Add(ZettaUI.Button("+ New chat", () =>
-            {
-                AgentRuntime.NewChat();
-                RenderTranscript();
-                ShowSidePanel(null);
-                _input?.Focus();
-            }, "z-button--small"));
-            head.Add(ZettaUI.Button("✕", () => ShowSidePanel(null), "z-button--ghost", "z-button--small"));
+            AgentRuntime.NewChat();
+            RenderTranscript();
+            RenderHistory();
+            CloseOverlay();
+            _input?.Focus();
+        }
+
+        /// <summary>The chats column: its head, a search, and the list (filled by <see cref="LoadHistory"/>).</summary>
+        void BuildSessions()
+        {
+            var head = new VisualElement().Classes("z-agent-side-head");
+            head.Add(new Label("Chats").Classes("z-section-title", "z-grow"));
+            var add = ZettaUI.Button("+ New", StartNewChat, "z-button--small");
+            add.tooltip = "Start a new conversation";
+            head.Add(add);
+            var close = ZettaUI.Button("✕", () => CloseSide(_historyPanel), "z-button--ghost", "z-button--small");
+            close.tooltip = "Hide your chats";
+            head.Add(close);
             _historyPanel.Add(head);
 
             var search = ZettaUI.TextInput("Search conversations", _historyFilter, 120);
@@ -1475,16 +1672,31 @@ namespace Zetta3D.Editor.Agent
             _historyList = new VisualElement();
             scroll.Add(_historyList);
             _historyPanel.Add(scroll);
-            _historyList.Add(ZettaUI.Hint("Loading your conversations…"));
+        }
 
+        int _historyRequest;
+
+        async Task LoadHistory()
+        {
+            if (_historyList == null) return;
+            var request = ++_historyRequest;
+            // The list stays while it is asked for again; only the first load says it is loading.
+            if (_sessions.Count == 0)
+            {
+                _historyList.Clear();
+                _historyList.Add(ZettaUI.Hint("Loading your conversations…"));
+            }
             try
             {
                 var json = await ZettaHttp.GetAsync("/unityAgent/sessions?projectId=" + Uri.EscapeDataString(ZettaProjectSettings.Instance.ProjectId));
+                if (request != _historyRequest) return;
                 _sessions = (json["sessions"] as JArray ?? new JArray()).ToList();
+                _listedSession = AgentRuntime.State.SessionId;
                 RenderHistory();
             }
             catch (ZettaApiException e)
             {
+                if (request != _historyRequest) return;
                 _historyList.Clear();
                 _historyList.Add(new Label(e.Message).Classes("z-error"));
             }
@@ -1572,7 +1784,7 @@ namespace Zetta3D.Editor.Agent
             row.RegisterCallback<ClickEvent>(e =>
             {
                 if (e.target is Button) return;
-                ShowSidePanel(null);
+                CloseOverlay();
                 if (!current) _ = AgentRuntime.OpenSession(id);
             });
             return row;
@@ -1605,6 +1817,13 @@ namespace Zetta3D.Editor.Agent
             if (_autonomy != null) SyncAutonomy();
         }
 
+        void SetSubagents(bool on)
+        {
+            ZettaPrefs.AgentSubagents = on;
+            _subagents?.SetValueWithoutNotify(on ? "on" : "off");
+            if (_subagents != null) SyncSubagents();
+        }
+
         void ShowSettings()
         {
             var menu = new GenericMenu();
@@ -1613,13 +1832,12 @@ namespace Zetta3D.Editor.Agent
             menu.AddItem(new GUIContent("Autonomy/Ask first — before deleting or spending credits"), !ZettaPrefs.AgentFullAutonomy, () => SetAutonomy("ask"));
             menu.AddItem(new GUIContent("Autonomy/Full autonomy — never asks, runs to the end"), ZettaPrefs.AgentFullAutonomy, () => SetAutonomy("full"));
             menu.AddItem(new GUIContent("Adaptive thinking"), ZettaPrefs.AgentAdaptive, () => ZettaPrefs.AgentAdaptive = !ZettaPrefs.AgentAdaptive);
+            menu.AddItem(new GUIContent("Subagents — helpers for bigger jobs"), ZettaPrefs.AgentSubagents, () => SetSubagents(!ZettaPrefs.AgentSubagents));
             menu.AddSeparator("");
             menu.AddDisabledItem(new GUIContent($"Tokens this chat: {AgentRuntime.State.TokensThisSession:N0}"));
             menu.AddItem(new GUIContent("Open 3D Studio"), false, () => EditorApplication.ExecuteMenuItem("Window/Zetta 3D/3D Studio"));
             menu.ShowAsContext();
         }
-
-        // ─── Memory ─────────────────────────────────────────────────────────────────
 
         void ToggleMemory()
         {

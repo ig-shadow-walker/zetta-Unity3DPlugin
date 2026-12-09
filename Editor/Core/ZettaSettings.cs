@@ -77,6 +77,37 @@ namespace Zetta3D.Editor
         }
 
         /// <summary>
+        /// Whether the agent may hand work to subagents (⋯ › Subagents). On unless the user turned it off; their
+        /// models are always picked for them.
+        /// </summary>
+        public static bool AgentSubagents
+        {
+            get => EditorPrefs.GetBool("Zetta3D.Agent.Subagents", true);
+            set => EditorPrefs.SetBool("Zetta3D.Agent.Subagents", value);
+        }
+
+        /// <summary>The Agent's conversations, in a column on the left of the chat. Shown unless the user closed it.</summary>
+        public static bool AgentShowChats
+        {
+            get => EditorPrefs.GetBool("Zetta3D.Agent.ShowChats", true);
+            set => EditorPrefs.SetBool("Zetta3D.Agent.ShowChats", value);
+        }
+
+        /// <summary>The Agent's library (pictures and 3D models), in a column on the right of the chat.</summary>
+        public static bool AgentShowLibrary
+        {
+            get => EditorPrefs.GetBool("Zetta3D.Agent.ShowLibrary", true);
+            set => EditorPrefs.SetBool("Zetta3D.Agent.ShowLibrary", value);
+        }
+
+        /// <summary>Which tab the Agent's library shows: "models" or "images".</summary>
+        public static string AgentLibraryTab
+        {
+            get => EditorPrefs.GetString("Zetta3D.Agent.LibraryTab", "models");
+            set => EditorPrefs.SetString("Zetta3D.Agent.LibraryTab", value);
+        }
+
+        /// <summary>
         /// What the agent runs on: "zetta" (the Zetta account) or "own" (the user's own API keys). The keys
         /// themselves are never here — see ZettaKeychain.
         /// </summary>

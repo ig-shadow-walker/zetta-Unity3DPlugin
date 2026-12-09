@@ -37,6 +37,12 @@ namespace Zetta3D.Editor
         public string TextureAlignment = "geometry";
         public bool ExportUv = true;
         public bool ControlMode;
+        /// <summary>Enlarge a small input picture first (Zetta N3). Sent only with a picture or views.</summary>
+        public bool Upscale;
+        /// <summary>The standard texture at its faster setting. Sent only on a textured job at Standard texture quality.</summary>
+        public bool TextureFast;
+        /// <summary>What the model should leave out (Zetta N3). Sent only with a prompt alone, up to 255 characters.</summary>
+        public string NegativePrompt = "";
         /// <summary>null = server default (plan-aware), or public | private.</summary>
         public string Availability;
 
@@ -60,6 +66,9 @@ namespace Zetta3D.Editor
     /// </summary>
     public static class ZettaRequests
     {
+        /// <summary>The server's (and the engine's) limit on negativePrompt.</summary>
+        public const int MaxNegativePrompt = 255;
+
         public static (string baseCode, List<string> modifiers) Spec(GenerateOptions o, ThreeDEntitlements gates = null)
         {
             var model = ZettaCatalog.Model(o.Model);
@@ -114,6 +123,7 @@ namespace Zetta3D.Editor
 
             var prompt = (o.Prompt ?? "").Trim();
             var image = (o.ImageUrl ?? "").Trim();
+            var hasPicture = o.MultiView || image != "";
             if (o.MultiView)
             {
                 body["multiViewImages"] = new JArray(o.Views.Select(v => new JObject { ["viewType"] = v.viewType, ["imageUrl"] = v.url }));
@@ -135,6 +145,12 @@ namespace Zetta3D.Editor
                 }
                 else if (hasImage) body["imageUrl"] = image;
                 else body["prompt"] = prompt;
+
+                // Only with a prompt alone, on an engine that takes it: beside a picture it is a leftover, not sent.
+                var negative = !hasImage && hasPrompt && model.NegativePrompt ? (o.NegativePrompt ?? "").Trim() : "";
+                if (negative.Length > MaxNegativePrompt)
+                    result.Problems.Add($"Keep the negative prompt to {MaxNegativePrompt} characters or fewer.");
+                else if (negative != "") body["negativePrompt"] = negative;
             }
 
             if (o.FaceCount.HasValue && MayChooseCount(gates)) body["faceCount"] = o.FaceCount.Value;
@@ -153,7 +169,12 @@ namespace Zetta3D.Editor
                 if (o.Delight) body["delight"] = true;
                 // Inverted on purpose: the engine defaults UVs ON, so only "off" is sent.
                 if (!o.ExportUv) body["exportUv"] = false;
+                // The faster standard texture: there is no faster Detailed or 8K, so only at Standard on a textured job.
+                if (o.TextureFast && baseCode != "geometry_only" && o.Output == "textured" &&
+                    !modifiers.Contains("detailed_texture") && !modifiers.Contains("extreme_texture"))
+                    body["textureFast"] = true;
             }
+            if (o.Upscale && model.Upscale && hasPicture) body["upscale"] = true;
 
             var title = (o.Title ?? "").Trim();
             if (title != "") body["title"] = title.Length > 255 ? title.Substring(0, 255) : title;

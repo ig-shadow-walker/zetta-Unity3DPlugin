@@ -734,6 +734,8 @@
 .z-composer-popup .unity-base-field__input { height: 26px; border-radius: 8px; border-width: 0; background-color: rgba(255, 255, 255, 0.05); color: var(--z-text); padding: 0 8px; }
 .z-composer-autonomy { min-width: 116px; }
 .z-composer-autonomy--full .unity-base-field__input { background-color: rgba(224, 173, 106, 0.16); color: var(--z-amber); }
+.z-composer-subagents { min-width: 104px; }
+.z-composer-subagents--off .unity-base-field__input { color: var(--z-text-2); }
 .z-composer-hint { font-size: var(--z-fs-10); color: var(--z-text-2); margin-right: 10px; opacity: 0.7; }
 .z-composer-send { height: 30px; min-width: 64px; padding: 0 16px; margin: 2px; border-radius: 15px; border-width: 0; background-color: var(--z-text); color: var(--z-void); -unity-font-style: bold; }
 .z-composer-send:hover { background-color: #FFFFFF; }
@@ -956,3 +958,41 @@
 .z-pl-guide-what { width: 118px; flex-shrink: 0; font-size: var(--z-fs-10); color: var(--z-text); margin: 0; padding: 0; }
 .z-pl-guide-how { flex-shrink: 1; flex-grow: 1; font-size: var(--z-fs-10); color: var(--z-text-2); white-space: normal; margin: 0; padding: 0; }
 .z-pl-run-more { margin: 0 0 0 4px; }
+
+/* ── Agent: the chat between its two sides — chats left, library right (2026-12-09) ── */
+.z-agent-body { flex-grow: 1; flex-direction: row; min-height: 0; }
+.z-agent-main { flex-grow: 1; flex-shrink: 1; min-width: 280px; }
+.z-agent-side { flex-shrink: 0; padding: 10px 10px 8px 10px; background-color: var(--z-raised); }
+.z-agent-sessions { width: 230px; border-right-width: 1px; border-right-color: var(--z-border); }
+.z-agent-library { width: 284px; border-left-width: 1px; border-left-color: var(--z-border); }
+/* A window too narrow for all three: the side opens over the chat. */
+.z-agent-side--overlay { position: absolute; top: 0; bottom: 0; max-width: 90%; }
+.z-agent-sessions.z-agent-side--overlay { left: 0; }
+.z-agent-library.z-agent-side--overlay { right: 0; }
+.z-agent-side-head { flex-direction: row; align-items: center; margin-bottom: 6px; }
+.z-agent-side-head .z-section-title { margin: 0; }
+.z-agent-sessions .z-history-list { max-height: none; flex-grow: 1; }
+
+.z-agent-lib-tabs { flex-direction: row; margin-bottom: 6px; }
+.z-agent-lib-tab { flex-grow: 1; flex-basis: 0; height: 24px; margin: 0 2px; border-radius: 8px; border-width: 0; background-color: rgba(255, 255, 255, 0.04); color: var(--z-text-2); font-size: var(--z-fs-11); -unity-font-style: bold; }
+.z-agent-lib-tab:hover { background-color: var(--z-hover); color: var(--z-text); }
+.z-agent-lib-tab--active { background-color: var(--z-card); color: var(--z-text); }
+.z-agent-lib-search { margin: 0 0 4px 0; }
+.z-agent-lib-hint { font-size: var(--z-fs-10); margin: 0 2px 6px 2px; white-space: normal; }
+.z-agent-lib-pickbar { flex-direction: row; align-items: center; padding: 4px 4px 4px 8px; margin-bottom: 6px; border-radius: 8px; background-color: var(--z-signal-wash); }
+.z-agent-lib-scroll { flex-grow: 1; }
+.z-agent-lib-grid { flex-direction: row; flex-wrap: wrap; }
+.z-agent-lib-tile { width: 50%; padding: 3px; border-radius: 10px; }
+.z-agent-lib-tile:hover { background-color: var(--z-hover); }
+.z-agent-lib-tile--picked { background-color: var(--z-signal-wash); }
+.z-agent-lib-tile--picked:hover { background-color: rgba(22, 119, 255, 0.24); }
+.z-agent-lib-image { height: 96px; border-radius: 8px; background-color: var(--z-card); -unity-background-scale-mode: scale-to-fit; }
+.z-agent-lib-check { display: none; position: absolute; right: 4px; top: 4px; width: 18px; height: 18px; margin: 0; padding: 0; border-radius: 9px; background-color: var(--z-signal); color: #FFFFFF; font-size: var(--z-fs-10); -unity-font-style: bold; -unity-text-align: middle-center; }
+.z-agent-lib-tile--picked .z-agent-lib-check { display: flex; }
+.z-agent-lib-title { font-size: var(--z-fs-10); color: var(--z-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 3px 2px 0 2px; }
+.z-agent-lib-status { margin: 8px 4px; white-space: normal; }
+.z-agent-lib-more { align-self: center; margin: 6px 0; }
+
+/* A library picture or model tagged in the message box: its own picture on the chip. */
+.z-attach-chip--library { background-color: rgba(255, 255, 255, 0.1); padding-left: 2px; }
+.z-attach-thumb { width: 20px; height: 20px; border-radius: 10px; margin-right: 5px; flex-shrink: 0; background-color: var(--z-card); -unity-background-scale-mode: scale-and-crop; }

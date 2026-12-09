@@ -38,6 +38,40 @@ namespace Zetta3D.Editor
 
         public static bool IsSignedIn => Current == State.SignedIn && User != null;
 
+        /// <summary>
+        /// AI tokens left on the Zetta account: read with the account, then kept up to date by the agent after each
+        /// request it makes, so the header counts down while the agent works.
+        /// </summary>
+        public static long AiTokens { get; private set; }
+
+        /// <summary>Raised on the main thread when <see cref="AiTokens"/> changes between two reads of the account.</summary>
+        public static event Action AiTokensChanged;
+
+        /// <summary>What the server says is left, after an agent request.</summary>
+        public static void SetAiTokens(long left)
+        {
+            left = Math.Max(0, left);
+            if (left == AiTokens) return;
+            AiTokens = left;
+            foreach (var listener in AiTokensChanged?.GetInvocationList() ?? Array.Empty<Delegate>())
+            {
+                try
+                {
+                    ((Action)listener)();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                }
+            }
+        }
+
+        /// <summary>What an agent request cost, when the server did not say what is left.</summary>
+        public static void SpendAiTokens(long spent)
+        {
+            if (spent > 0) SetAiTokens(AiTokens - spent);
+        }
+
         static HttpListener _listener;
         static string _state;
         static CancellationTokenSource _loginCancel;
@@ -97,6 +131,9 @@ namespace Zetta3D.Editor
         static void Set(State state, ZettaUser user)
         {
             Current = state;
+            // A fresh read of the account brings its own count. The account kept through a failed read does not:
+            // the agent may have counted down since.
+            if (!ReferenceEquals(user, User)) AiTokens = user?.AiTokensLeft ?? 0;
             User = user;
             if (state == State.SignedIn) LastError = null;
             // One listener at a time: an exception in one (a page failing to build) would otherwise stop the rest

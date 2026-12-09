@@ -207,12 +207,10 @@ namespace Zetta3D.Editor.Agent
         {
             if (Playing)
                 throw new ToolException("Already in Play mode. Exit it first (play_mode exit), then run play_test.");
-            var settle = DateTime.UtcNow;
-            while (EditorApplication.isCompiling || EditorApplication.isUpdating)
-            {
-                if ((DateTime.UtcNow - settle).TotalSeconds > 120) throw new ToolException("Scripts are still compiling after two minutes; try again in a moment.");
-                await Task.Delay(100);
-            }
+            if (FileTools.ScriptsAwaitCompile) throw new ToolException(FileTools.PlayAfterCompile);
+            if ((EditorApplication.isCompiling || EditorApplication.isUpdating) &&
+                !await CompileWait.UntilSettled(() => true, ctx.Status, limitSeconds: 120))
+                throw new ToolException("Scripts are still compiling after two minutes; try again in a moment.");
             if (EditorUtility.scriptCompilationFailed) throw new ToolException("Scripts have compile errors; fix them first (console_logs shows them).");
 
             var seconds = Mathf.Clamp(Args.ToFloat(Args.Get(input, "seconds")) ?? 8f, 1f, 60f);

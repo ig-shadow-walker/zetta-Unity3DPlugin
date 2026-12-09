@@ -27,11 +27,34 @@ namespace Zetta3D.Editor.Agent
 
         static List<Entry> _pending;
 
+        /// <summary>Unity is compiling right now — between its start and finish events, in this domain.</summary>
+        public static bool Compiling { get; private set; }
+
+        /// <summary>
+        /// A compilation finished in this domain. A good one is followed by a reload, which starts a new domain — so
+        /// while this is true and Unity still says it is compiling, the compile is done and only the reload is left.
+        /// </summary>
+        public static bool FinishedThisDomain { get; private set; }
+
+        /// <summary>When a compilation last started, in this domain.</summary>
+        public static DateTime LastStarted { get; private set; } = DateTime.MinValue;
+
         static CompileWatcher()
         {
-            CompilationPipeline.compilationStarted += _ => _pending = new List<Entry>();
+            CompilationPipeline.compilationStarted += _ =>
+            {
+                _pending = new List<Entry>();
+                Compiling = true;
+                FinishedThisDomain = false;
+                LastStarted = DateTime.UtcNow;
+            };
             CompilationPipeline.assemblyCompilationFinished += OnAssembly;
-            CompilationPipeline.compilationFinished += _ => Commit();
+            CompilationPipeline.compilationFinished += _ =>
+            {
+                Commit();
+                Compiling = false;
+                FinishedThisDomain = true;
+            };
         }
 
         static void OnAssembly(string assembly, CompilerMessage[] messages)

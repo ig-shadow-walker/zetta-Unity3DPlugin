@@ -219,6 +219,13 @@ namespace Zetta3D.Editor
             return (await ZettaHttp.PostAsync("/2d/img-compose", body, ClientHeader(), 240)).As<ImageResult>();
         }
 
+        /// <summary>
+        /// One of the Image Studio's picture tools (2026-12-09): the body as the agent's use_picture_tool built it
+        /// (tool, sourcePostId or image, the tool's fields). Upscales to 8K and layer splits take a while.
+        /// </summary>
+        public static async Task<PictureToolResult> PictureToolAsync(JObject body) =>
+            (await ZettaHttp.PostAsync("/2d/tools", body, ClientHeader(), 300)).As<PictureToolResult>();
+
         public static async Task<ImagePage> ListImagesAsync(int page = 1, int pageSize = 24, string search = null, string feature = null)
         {
             var query = new List<string> { $"page={page}", $"pageSize={pageSize}" };

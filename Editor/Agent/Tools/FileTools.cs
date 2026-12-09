@@ -22,6 +22,23 @@ namespace Zetta3D.Editor.Agent
 
         public static bool IsScript(string path) => ScriptExtensions.Contains(Path.GetExtension(path ?? ""));
 
+        // Scripts written since the last compile, imported by name when the batch is over (CompileWait.Start).
+        static readonly HashSet<string> Written = new HashSet<string>();
+
+        /// <summary>Scripts were written in this step and have not been compiled: Play mode would run the old code.</summary>
+        public static bool ScriptsAwaitCompile => Written.Count > 0;
+
+        /// <summary>What a tool that plays says when <see cref="ScriptsAwaitCompile"/>.</summary>
+        public const string PlayAfterCompile = "Scripts were changed in this step and compile when it is over; playing now would run the old code. Play in your next step.";
+
+        /// <summary>The scripts written since the last call, and forgets them.</summary>
+        public static List<string> TakeWrittenScripts()
+        {
+            var paths = Written.ToList();
+            Written.Clear();
+            return paths;
+        }
+
         /// <summary>Project-relative, forward slashes; rejects absolute paths and anything that escapes the project.</summary>
         public static string Normalize(string path)
         {
@@ -321,6 +338,7 @@ namespace Zetta3D.Editor.Agent
             if (script)
             {
                 result.WroteScripts = true;
+                Written.Add(path);
                 result.Content = $"Wrote {path} ({what}). It compiles after this step; the result will report errors.";
             }
             else
@@ -445,6 +463,7 @@ namespace Zetta3D.Editor.Agent
             if (IsScript(path))
             {
                 result.WroteScripts = true;
+                Written.Add(path);
                 result.Content = summary + " It compiles after this step.";
             }
             else

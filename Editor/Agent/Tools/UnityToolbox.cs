@@ -77,6 +77,8 @@ namespace Zetta3D.Editor.Agent
             ["generate_image_with_references"] = Async(ImageTools.GenerateWithReferences),
             ["edit_image"] = Async(ImageTools.Edit),
             ["compose_images"] = Async(ImageTools.Compose),
+            // The Image Studio's picture tools (protocol v1.13): one tool, POST /2d/tools.
+            ["use_picture_tool"] = Async(ImageTools.UseTool),
             // Destructive
             ["delete_gameobject"] = Sync(SceneTools.Delete, true),
             ["remove_component"] = Sync(ComponentTools.RemoveComponent, true),
@@ -340,6 +342,17 @@ namespace Zetta3D.Editor.Agent
                     case "edit_image":
                     case "compose_images":
                         return $"{ImageTools.Describe(call.Name, i)}:\n“{Fmt.Short(S(i, "prompt"), 300)}”";
+                    case "use_picture_tool":
+                    {
+                        var words = new[] { "instruction", "scene", "description", "target" }.Select(key => S(i, key)).FirstOrDefault(w => w.Trim().Length > 0);
+                        var extra = S(i, "tool") switch
+                        {
+                            "upscale" => $" to {S(i, "size")}",
+                            "reframe" => $" as {S(i, "aspectRatio")}",
+                            _ => "",
+                        };
+                        return $"{ImageTools.Describe(call.Name, i)}{extra}" + (string.IsNullOrWhiteSpace(words) ? "." : $":\n“{Fmt.Short(words, 300)}”");
+                    }
                     case "save_image_asset" when Args.Bool(i, "replace", false):
                         return $"Overwrites {S(i, "path")} with image #{S(i, "imageId")}, keeping its import settings. It can be undone.";
                     default:

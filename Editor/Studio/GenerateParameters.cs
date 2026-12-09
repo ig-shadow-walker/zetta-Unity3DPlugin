@@ -32,11 +32,13 @@ namespace Zetta3D.Editor.Studio
         /// <summary>The user typed the count: it survives a topology switch as typed. A rung change resets it (the web's polygonCountTyped).</summary>
         bool _countTyped;
 
+        VisualElement _modelBox;
         EngineChoice _model;
         VisualElement _titleBox;
         TextField _title;
         Toggle _removeBg;
         Toggle _autofix;
+        Toggle _upscale;
         ZettaUI.Segmented _output;
         Toggle _parts;
         VisualElement _qualityBox;
@@ -67,6 +69,7 @@ namespace Zetta3D.Editor.Studio
         Toggle _compress;
         Toggle _exportUv;
         Toggle _delight;
+        Toggle _textureFast;
         ZettaUI.Segmented _fit;
         Toggle _control;
 
@@ -75,7 +78,7 @@ namespace Zetta3D.Editor.Studio
             _smart = smart;
             O = new GenerateOptions
             {
-                Model = smart ? "np1" : "n1",
+                Model = smart ? "np1" : ZettaCatalog.DefaultGenerateModel(null),
                 Quality = "high-res",
                 Output = "textured",
                 Pbr = true,
@@ -91,10 +94,19 @@ namespace Zetta3D.Editor.Studio
         }
 
         ZettaCatalog.ModelInfo Model => ZettaCatalog.Model(O.Model);
-        bool QualityRungs => O.Model is "n1" or "n25";
+        bool QualityRungs => O.Model == "n1" || Model.DetailedGeometry;
+        /// <summary>Rungs that are API levels (Low-poly / High / Ultra), not face counts — every engine with an Ultra band.</summary>
+        bool MeshQuality => Model.DetailedGeometry;
         bool BareLowPoly => O.Model == "n25";
+
+        /// <summary>
+        /// Control Mode (draw a picture from the prompt and stop to show it) is in play: not on multi-view, and not on
+        /// an engine that takes the prompt itself (Zetta N2 / N3), where no picture is drawn at all.
+        /// </summary>
+        public bool ControlModeOn => O.ControlMode && !_multiView && !Model.BarePrompt;
         bool Quads => O.PolygonType == "quadrilateral";
-        ThreeDEntitlements Gates => _ctx?.Gates3D;
+        /// <summary>The plan as it reads on the chosen engine — Zetta N2 opens quality, Ultra and the count on every plan.</summary>
+        ThreeDEntitlements Gates => ZettaCatalog.GatesFor(_ctx?.Gates3D, O.Model);
         PriceList Prices => _ctx?.Prices;
 
         public int DefaultCount => ZettaCatalog.FacePreset(O.Model, O.Quality, Quads);
@@ -111,16 +123,32 @@ namespace Zetta3D.Editor.Studio
         // ─── Build ───────────────────────────────────────────────────────────────────
 
         /// <summary>
+        /// The engines this tab lists: Smart 3D's two, or Generate 3D's by plan — N3 alone on a paid plan (or while
+        /// the plan is unknown), N2 with N3 locked beside it on an unpaid one.
+        /// </summary>
+        ZettaCatalog.ModelInfo[] OfferedModels => _smart ? ZettaCatalog.SmartModels : ZettaCatalog.OfferedGenerateModels(Gates);
+
+        /// <summary>
         /// "Generation Engine": the tab's engines as rows with a line on each (the web's EngineChoice),
         /// directly above Output. Every engine here takes several views, so multi-view keeps the full list.
         /// </summary>
         VisualElement BuildModelPicker()
         {
-            var models = _smart ? ZettaCatalog.SmartModels : ZettaCatalog.GenerateModels;
+            _modelBox = new VisualElement();
+            RebuildModelPicker();
+            return _modelBox;
+        }
+
+        /// <summary>(Re)builds the engine rows when the offered list changes — the plan arrives after the form is built.</summary>
+        void RebuildModelPicker()
+        {
+            var models = OfferedModels;
+            if (_model != null && _model.Ids.SequenceEqual(models.Select(m => m.Id))) return;
+            _modelBox.Clear();
             _model = new EngineChoice("Generation Engine", models.Select(m => new EngineChoice.Option
             {
                 Id = m.Id,
-                Label = m.Id == "np15" ? m.Label + " · New" : m.Label,
+                Label = m.Id == "n3" ? m.Label + " · New" : m.Label,
                 Blurb = Blurb(m.Id),
             }), O.Model);
             _model.Changed += v =>
@@ -128,7 +156,7 @@ namespace Zetta3D.Editor.Studio
                 _modelPicked = true;
                 SetModel(v);
             };
-            return _model;
+            _modelBox.Add(_model);
         }
 
         static string Blurb(string model) => model switch
@@ -163,6 +191,9 @@ namespace Zetta3D.Editor.Studio
             _autofix = ZettaUI.Toggle("Enhance input image  · Free", O.AutofixImage, v => Set(() => O.AutofixImage = v),
                 "Cleans up the picture before the model is built from it.");
             Add(_autofix);
+            _upscale = ZettaUI.Toggle("Upscale small pictures  · Free", O.Upscale, v => Set(() => O.Upscale = v),
+                "Enlarges a small or low-resolution picture before the model is built from it.");
+            Add(_upscale);
 
             Add(BuildModelPicker());
 
@@ -260,12 +291,15 @@ namespace Zetta3D.Editor.Studio
                 "Off is faster and produces a smaller file, but the mesh cannot be re-textured.");
             _delight = ZettaUI.Toggle("Remove baked-in lighting  · Free", O.Delight, v => Set(() => O.Delight = v),
                 "Removes the lighting baked into the reference image, so the texture lights correctly in your own scene. Uses our newest texture engine.");
+            _textureFast = ZettaUI.Toggle("Fast texture  · Free", O.TextureFast, v => Set(() => O.TextureFast = v),
+                "Makes the standard texture faster, at a little less detail. Not with Detailed or 8K textures.");
             _fit = new ZettaUI.Segmented(new[] { "geometry", "original_image" }, new[] { "Fit texture to mesh", "Fit texture to picture" }, O.TextureAlignment);
             _fit.Changed += v => Set(() => O.TextureAlignment = v);
             _tuning.Add(_scale);
             _tuning.Add(_compress);
             _tuning.Add(_exportUv);
             _tuning.Add(_delight);
+            _tuning.Add(_textureFast);
             _tuning.Add(Group("Texture fit", _fit));
             _advanced.Add(_tuning);
             _control = ZettaUI.Toggle("Control Mode", O.ControlMode, v => Set(() => O.ControlMode = v),
@@ -405,7 +439,8 @@ namespace Zetta3D.Editor.Studio
             if (settings == null) return;
             _modelPicked = true;
             _outputPicked = true;
-            var models = _smart ? ZettaCatalog.SmartModels : ZettaCatalog.GenerateModels;
+            // The engine named, if this tab still lists it; otherwise the first one it lists.
+            var models = OfferedModels;
             ApplyModel(models.Any(m => m.Id == settings.Model) ? settings.Model : models[0].Id);
             var caps = Model;
             if (settings.Quality != null && ZettaCatalog.Qualities.Contains(settings.Quality))
@@ -460,14 +495,20 @@ namespace Zetta3D.Editor.Studio
                     Invariants();
                 }
             }
-            // Generate 3D opens on N1 and moves to N2.5 once the plan is known to include it — unless someone chose.
-            if (!_smart && !_modelPicked && ctx?.Gates3D?.AllowsZettaN25 == true && O.Model == "n1")
+            // Generate 3D lists its engines by plan, known only now. It opens on the plan's engine (N3 paid, N2 unpaid)
+            // unless someone chose; a choice the new list no longer offers moves to the first engine it does.
+            if (!_smart)
             {
-                _syncing = true;
-                _model?.Set("n25", false);
-                _syncing = false;
-                SetModel("n25");
-                return;
+                RebuildModelPicker();
+                var offered = _model.Ids;
+                var wanted = !_modelPicked ? ZettaCatalog.DefaultGenerateModel(ctx?.Gates3D)
+                    : offered.Contains(O.Model) ? O.Model
+                    : offered[0];
+                if (wanted != O.Model)
+                {
+                    SetModel(wanted);
+                    return;
+                }
             }
             Sync();
         }
@@ -522,6 +563,8 @@ namespace Zetta3D.Editor.Studio
                 var n25Locked = gates?.AllowsZettaN25 == false;
                 var npLocked = gates?.AllowsZettaNp1 == false;
                 _model.SetLock("n25", n25Locked ? "Zetta N2.5 is available on a paid plan." : null);
+                // Zetta N3 rides N2.5's flag, as on the server.
+                _model.SetLock("n3", n25Locked ? "Zetta N3 is available on a paid plan." : null);
                 _model.SetLock("np1", npLocked ? "Available on a paid plan." : null);
                 _model.SetLock("np15", npLocked ? "Available on a paid plan." : null);
 
@@ -532,6 +575,8 @@ namespace Zetta3D.Editor.Studio
                 _removeBg.SetValueWithoutNotify(RemoveBackground);
                 _autofix.Visible(caps.ImageTuning);
                 _autofix.SetValueWithoutNotify(O.AutofixImage);
+                _upscale.Visible(caps.Upscale);
+                _upscale.SetValueWithoutNotify(O.Upscale);
 
                 // Output
                 _output.Set(O.Output, false);
@@ -546,10 +591,10 @@ namespace Zetta3D.Editor.Studio
 
                 // Quality
                 _qualityBox.Visible(QualityRungs);
-                _qualityLabel.text = O.Model == "n25" ? "Mesh quality" : "Quality";
-                _qualityN1.Visible(O.Model != "n25");
-                _qualityN25.Visible(O.Model == "n25");
-                var quality = O.Model == "n25" ? _qualityN25 : _qualityN1;
+                _qualityLabel.text = MeshQuality ? "Mesh quality" : "Quality";
+                _qualityN1.Visible(!MeshQuality);
+                _qualityN25.Visible(MeshQuality);
+                var quality = MeshQuality ? _qualityN25 : _qualityN1;
                 quality.Set(O.Quality, false);
                 string qualityLock = null;
                 var qualityLocked = gates?.AllowsCustomFaceCount == false;
@@ -559,7 +604,7 @@ namespace Zetta3D.Editor.Studio
                     if (qualityLocked) reason = "Your plan generates at the default quality — 500,000 polygons. Choosing a quality is available on a paid plan.";
                     else if (rung == "ultra" && gates?.MaxFaceCount is { } maxFaces && maxFaces < 1_000_000) reason = "Ultra detail is available on paid plans.";
                     else if (rung == "low-poly" && gates?.AllowsLowPoly == false) reason = "Low-poly generation is available on a paid plan.";
-                    else if (rung == "low-poly" && !caps.LowPoly) reason = "Low-poly generation needs Zetta N1.";
+                    else if (rung == "low-poly" && !caps.LowPoly) reason = $"Low-poly generation is not available on {caps.Label}.";
                     quality.SetOptionEnabled(rung, reason == null, reason);
                     if (reason != null && (qualityLocked || rung == O.Quality || qualityLock == null)) qualityLock = reason;
                 }
@@ -632,7 +677,7 @@ namespace Zetta3D.Editor.Studio
                 _private.text = privateAllowed ? "Keep this model private" : "Keep this model private (paid plan)";
 
                 // Advanced
-                var showControl = !_multiView;
+                var showControl = !_multiView && !caps.BarePrompt;
                 _advanced.Visible(caps.ImageTuning || showControl);
                 _tuning.Visible(caps.ImageTuning);
                 _scale.SetEnabled(textured);
@@ -643,6 +688,8 @@ namespace Zetta3D.Editor.Studio
                 _exportUv.SetValueWithoutNotify(O.ExportUv);
                 _delight.Visible(textured);
                 _delight.SetValueWithoutNotify(O.Delight);
+                _textureFast.Visible(textured && O.TextureQuality == "standard");
+                _textureFast.SetValueWithoutNotify(O.TextureFast);
                 _fit.parent.Visible(textured);
                 _fit.Set(O.TextureAlignment, false);
                 _control.Visible(showControl);
@@ -677,7 +724,9 @@ namespace Zetta3D.Editor.Studio
                 CompressGeometry = O.CompressGeometry,
                 TextureAlignment = textured ? O.TextureAlignment : "original_image",
                 ExportUv = !textured || O.ExportUv,
-                ControlMode = O.ControlMode && !_multiView,
+                ControlMode = ControlModeOn,
+                Upscale = O.Upscale && Model.Upscale,
+                TextureFast = textured && O.TextureFast && O.TextureQuality == "standard",
                 Availability = Gates?.AllowsPrivateGenerations == false ? null : O.Availability,
             };
         }
@@ -689,6 +738,7 @@ namespace Zetta3D.Editor.Studio
             var gates = Gates;
             if (gates == null) return problems;
             if (O.Model == "n25" && gates.AllowsZettaN25 == false) problems.Add("Zetta N2.5 is available on a paid plan.");
+            if (O.Model == "n3" && gates.AllowsZettaN25 == false) problems.Add("Zetta N3 is available on a paid plan.");
             if (O.Model is "np1" or "np15" && gates.AllowsZettaNp1 == false) problems.Add("Generate Smart 3D is available on a paid plan.");
             if (built.Base == "lowpoly" && gates.AllowsLowPoly == false) problems.Add("Low-poly generation is available on a paid plan.");
             if ((string)built.Body?["polygonType"] == "quadrilateral" && gates.AllowsQuadMesh == false) problems.Add("Quad meshes are available on paid plans.");

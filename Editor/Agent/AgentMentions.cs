@@ -10,12 +10,13 @@ using Object = UnityEngine.Object;
 namespace Zetta3D.Editor.Agent
 {
     /// <summary>
-    /// Something the user tagged in a message with @ — a scene object or a project asset — and how it is told to
-    /// the agent (the Unity agent protocol, "Mentions and attached files").
+    /// Something the user tagged in a message — a scene object or a project asset (with @, or dragged in), or a
+    /// picture or 3D model from their Zetta library (dragged in from the Library beside the chat) — and how it is
+    /// told to the agent (the Unity agent protocol, "Mentions and attached files").
     /// </summary>
     public class AgentMention
     {
-        /// <summary>scene | asset</summary>
+        /// <summary>scene | asset | picture (a 2D library picture) | model (a 3D library model)</summary>
         public string Kind;
         /// <summary>Hierarchy path ("Player/Camera") or asset path ("Assets/Scripts/Player.cs").</summary>
         public string Path;
@@ -24,13 +25,24 @@ namespace Zetta3D.Editor.Agent
         public string ScenePath;
         /// <summary>Why it is here, when not typed: "copied from your computer".</summary>
         public string Note;
+        /// <summary>A library item's picture (its thumbnail), shown on its chip.</summary>
+        public string ThumbUrl;
 
         public bool IsScene => Kind == "scene";
+        /// <summary>A picture or 3D model from the user's Zetta library: <see cref="Id"/> is its image or generation id.</summary>
+        public bool IsLibrary => Kind is "picture" or "model";
         public string Token => "@" + Path;
-        public string Name => Path.Contains('/') ? Path.Substring(Path.LastIndexOf('/') + 1) : Path;
+        public string Name => IsLibrary || !Path.Contains('/') ? Path : Path.Substring(Path.LastIndexOf('/') + 1);
+        /// <summary>What makes two tags the same one: a library item by its id, anything else by its path.</summary>
+        public string Key => IsLibrary ? $"{Kind}:{Id}" : $"{Kind}:{Path}";
 
         public string Describe()
         {
+            // A library item is told by its id, which the Zetta tools take as they are — nothing to look up first.
+            if (Kind == "picture")
+                return $"library picture \"{Quoted(Path)}\" — imageId {Id} in the user's Zetta 2D library: use it as the imageId to edit, build 3D from, or save into the project";
+            if (Kind == "model")
+                return $"library 3D model \"{Quoted(Path)}\" — generationId {Id} in the user's Zetta 3D library: import_generation brings it into the project, process_model finishes it";
             if (IsScene)
                 return $"scene object \"{Path}\" ({TypeName} #{Id}{(string.IsNullOrEmpty(ScenePath) ? "" : ", scene " + ScenePath)}) — target it as \"{Path}\" or \"#{Id}\"";
             return $"asset \"{Path}\" ({TypeName})" + (string.IsNullOrEmpty(Note) ? "" : " — " + Note);
@@ -59,6 +71,37 @@ namespace Zetta3D.Editor.Agent
             Id = Ids.Of(go),
             ScenePath = go.scene.path,
         };
+
+        /// <summary>A picture from the user's 2D library, dragged in from the Library beside the chat.</summary>
+        public static AgentMention Picture(ImagePost post) => post == null ? null : new AgentMention
+        {
+            Kind = "picture",
+            Path = Short(post.Prompt, "Library picture"),
+            TypeName = "Picture",
+            Id = post.Id,
+            ThumbUrl = post.Images.FirstOrDefault()?.Url,
+        };
+
+        /// <summary>A 3D model from the user's library — the Library beside the chat, or the 3D Studio's.</summary>
+        public static AgentMention Model(Generation generation) => generation == null || generation.IsSplat ? null : new AgentMention
+        {
+            Kind = "model",
+            Path = Short(generation.DisplayTitle, $"Model #{generation.Id}"),
+            TypeName = "Model",
+            Id = generation.Id,
+            ThumbUrl = generation.ThumbnailUrl,
+        };
+
+        /// <summary>A label on one line, short enough for a chip and the message's block.</summary>
+        static string Short(string text, string fallback)
+        {
+            text = string.Join(" ", (text ?? "").Split(new[] { ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries));
+            if (text.Length == 0) return fallback;
+            return text.Length <= 60 ? text : text.Substring(0, 57).TrimEnd() + "…";
+        }
+
+        /// <summary>A label inside the block's quotes: a quote of its own would end them early.</summary>
+        static string Quoted(string text) => (text ?? "").Replace('"', '\'');
 
         public static AgentMention Asset(string path) =>
             FromObject(AssetDatabase.LoadMainAssetAtPath(path)) ?? new AgentMention { Kind = "asset", Path = path, TypeName = "File" };
@@ -130,6 +173,8 @@ namespace Zetta3D.Editor.Agent
 
         public static Texture Icon(AgentMention m)
         {
+            // A library item shows its own picture on the chip instead.
+            if (m.IsLibrary) return null;
             if (m.IsScene) return EditorGUIUtility.IconContent("GameObject Icon").image;
             return AssetDatabase.GetCachedIcon(m.Path);
         }

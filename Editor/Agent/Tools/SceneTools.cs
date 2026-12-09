@@ -562,6 +562,7 @@ namespace Zetta3D.Editor.Agent
                 case "enter":
                     if (EditorApplication.isPlaying) return ToolResult.Ok("Already in Play mode.");
                     if (EditorUtility.scriptCompilationFailed) throw new ToolException("Scripts have compile errors; fix them before entering Play mode.");
+                    if (FileTools.ScriptsAwaitCompile) throw new ToolException(FileTools.PlayAfterCompile);
                     EditorApplication.EnterPlaymode();
                     return ToolResult.Ok("Entering Play mode (starts after this step). Use console_logs and capture_view game to watch it; exit with play_mode exit.");
                 case "exit":

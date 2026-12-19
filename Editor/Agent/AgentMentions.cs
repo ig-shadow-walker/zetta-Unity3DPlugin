@@ -27,6 +27,8 @@ namespace Zetta3D.Editor.Agent
         public string Note;
         /// <summary>A library item's picture (its thumbnail), shown on its chip.</summary>
         public string ThumbUrl;
+        /// <summary>A library model's job (its <c>selectedFeature</c>), for its icon when it has no picture.</summary>
+        public string Feature;
 
         public bool IsScene => Kind == "scene";
         /// <summary>A picture or 3D model from the user's Zetta library: <see cref="Id"/> is its image or generation id.</summary>
@@ -90,6 +92,7 @@ namespace Zetta3D.Editor.Agent
             TypeName = "Model",
             Id = generation.Id,
             ThumbUrl = generation.ThumbnailUrl,
+            Feature = generation.Feature,
         };
 
         /// <summary>A label on one line, short enough for a chip and the message's block.</summary>

@@ -1,7 +1,7 @@
 {
     "name": "Zetta3D.Editor",
     "rootNamespace": "Zetta3D.Editor",
-    "references": [],
+    "references": ["Zetta3D.Runtime"],
     "includePlatforms": ["Editor"],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

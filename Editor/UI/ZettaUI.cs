@@ -175,27 +175,120 @@ namespace Zetta3D.Editor
             return texture;
         }
 
-        /// <summary>Loads a remote image into an element's background, cached by key (not by signed URL).</summary>
-        public static async void LoadInto(VisualElement element, string url, string cacheKey = null)
+        /// <summary>The pixel size tiles ask for: enough for a sharp tile on a high-density screen.</summary>
+        public const int TileSize = 512;
+
+        /// <summary>
+        /// Loads a remote image into an element's background, cached by key (not by signed URL), at most
+        /// <paramref name="size"/> pixels on its longer side.
+        /// </summary>
+        public static async void LoadInto(VisualElement element, string url, string cacheKey = null, int size = TileSize) =>
+            await TryLoadInto(element, url, cacheKey, size);
+
+        /// <summary>
+        /// A library model's picture, or — when it has none, or it can't be loaded — the icon of the job that made it
+        /// (<see cref="KindIcon"/>), as the web's library card does.
+        /// </summary>
+        public static async void ThumbnailInto(VisualElement element, string url, string cacheKey, string feature, int size = TileSize)
         {
-            if (string.IsNullOrEmpty(url)) return;
+            if (await TryLoadInto(element, url, cacheKey, size)) return;
+            if (element.Q(className: "z-kind") != null) return;
+            var icon = KindIcon(feature, out var tint);
+            if (icon == null) return;
+            var holder = new VisualElement { pickingMode = PickingMode.Ignore }.Classes("z-kind");
+            var mark = new VisualElement { pickingMode = PickingMode.Ignore }.Classes("z-kind-icon");
+            mark.style.backgroundImage = new StyleBackground(icon);
+            mark.style.unityBackgroundImageTintColor = tint;
+            holder.Add(mark);
+            // Under anything already drawn on the picture (the Selected chip), never over it.
+            element.Insert(0, holder);
+        }
+
+        /// <summary>Whether the picture was put on the element; false when there is none or it can't be read.</summary>
+        static async Task<bool> TryLoadInto(VisualElement element, string url, string cacheKey, int size)
+        {
+            if (string.IsNullOrEmpty(url)) return false;
             cacheKey ??= url.Split('?')[0];
+            cacheKey += "@" + size;
             if (Textures.TryGetValue(cacheKey, out var cached) && cached != null)
             {
                 element.style.backgroundImage = new StyleBackground(cached);
-                return;
+                return true;
             }
             try
             {
-                var bytes = await ZettaHttp.DownloadAsync(url);
-                var texture = TextureFrom(bytes);
+                var bytes = await ZettaHttp.DownloadAsync(AsPng(url, size));
+                var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+                if (!texture.LoadImage(bytes))
+                {
+                    // Not a picture Unity can read: leave the tile blank rather than show a grey square, and
+                    // don't cache it, so the next look tries again.
+                    UnityEngine.Object.DestroyImmediate(texture);
+                    return false;
+                }
                 Textures[cacheKey] = texture;
                 element.style.backgroundImage = new StyleBackground(texture);
+                return true;
             }
             catch (Exception)
             {
                 // A thumbnail that fails to load leaves the tile blank; nothing to report.
+                return false;
             }
+        }
+
+        // ─── The job's icon, for a model with no picture ───────────────────────────
+
+        /*
+         * The web's library card (feature-icon.ts and hues.ts): uploads, outfits and every finishing tool's result have
+         * no render of their own, so the tile shows what made it — scissors for a segmentation, a bone for a rig —
+         * in its Studio tab's colour, and a plain box for an ordinary generation. The icons are the web's own Lucide
+         * marks (and its splat mark), drawn white at 64 px into Editor/UI/Icons/kind-*.png and tinted here.
+         */
+        static readonly Color Generate = Hex(0x5ea4ff), Geometry = Hex(0xa8de52), Texture = Hex(0xf5b347), Rig = Hex(0xff7690), Splat = Hex(0x42d3ba);
+
+        static readonly Dictionary<string, (string icon, Color tint)> Kinds = new Dictionary<string, (string, Color)>
+        {
+            ["segmentation"] = ("scissors", Geometry),
+            ["smartSegmentation"] = ("box", Geometry),
+            ["retopology"] = ("grid-3x3", Geometry),
+            ["uvUnwrap"] = ("map", Geometry),
+            ["convertFormat"] = ("box", Geometry),
+            ["retexture"] = ("paintbrush", Texture),
+            ["autoRigging"] = ("bone", Rig),
+            ["outfit"] = ("shirt", Rig),
+            ["upload"] = ("upload", Generate),
+            ["imageToSplat"] = ("splat", Splat),
+            ["worldSplatExport"] = ("splat", Splat),
+            ["worldMeshExport"] = ("box", Splat),
+        };
+
+        static readonly Dictionary<string, Texture2D> KindTextures = new Dictionary<string, Texture2D>();
+
+        /// <summary>The icon of the job a model came from (its <c>selectedFeature</c>), and its colour.</summary>
+        public static Texture2D KindIcon(string feature, out Color tint)
+        {
+            var (name, color) = feature != null && Kinds.TryGetValue(feature, out var kind) ? kind : ("box", Generate);
+            tint = color;
+            if (!KindTextures.TryGetValue(name, out var texture) || texture == null)
+                KindTextures[name] = texture = AssetDatabase.LoadAssetAtPath<Texture2D>(ZettaWindow.Icons + "kind-" + name + ".png");
+            return texture;
+        }
+
+        static Color Hex(int rgb) => new Color(((rgb >> 16) & 0xff) / 255f, ((rgb >> 8) & 0xff) / 255f, (rgb & 0xff) / 255f);
+
+        /// <summary>
+        /// The address of a picture as a PNG Unity can read. Thumbnails from every current engine are WebP, and
+        /// <see cref="ImageConversion.LoadImage(Texture2D, byte[])"/> reads only PNG and JPEG, so pictures served
+        /// by the API's file relay (<c>/api/files?key=…&amp;ticket=…</c>) are asked for converted, and shrunk to
+        /// <paramref name="size"/> on the server. Any other address is left as it is.
+        /// </summary>
+        public static string AsPng(string url, int size)
+        {
+            if (string.IsNullOrEmpty(url) || url.Contains("&as=")) return url;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return url;
+            if (!uri.AbsolutePath.EndsWith("/api/files") || !uri.Query.Contains("ticket=")) return url;
+            return url + "&as=png&size=" + Mathf.Clamp(size, 16, 4096).ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         /// <summary>

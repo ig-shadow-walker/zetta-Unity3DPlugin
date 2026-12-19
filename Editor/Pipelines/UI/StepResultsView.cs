@@ -164,7 +164,7 @@ namespace Zetta3D.Editor.Pipelines.UI
             var box = new VisualElement();
             var row = new VisualElement().Classes("z-row");
             var thumb = new VisualElement().Classes("z-pl-thumb", "z-pl-thumb--model");
-            if (generation != null) ZettaUI.LoadInto(thumb, generation.ThumbnailUrl, "gen-" + generation.Id);
+            if (generation != null) ZettaUI.ThumbnailInto(thumb, generation.ThumbnailUrl, "gen-" + generation.Id, generation.Feature);
             row.Add(thumb);
             var text = new VisualElement().Classes("z-grow");
             text.Add(new Label(generation?.DisplayTitle ?? $"#{postId}").Classes("z-pl-step-title"));
@@ -324,7 +324,7 @@ namespace Zetta3D.Editor.Pipelines.UI
             if (!string.IsNullOrEmpty(review?.Source?.Url))
             {
                 var picture = new VisualElement().Classes("z-pl-review-picture");
-                ZettaUI.LoadInto(picture, review.Source.Url);
+                ZettaUI.LoadInto(picture, review.Source.Url, null, 1024);
                 // The boxes are fractions of the picture, so the element takes the picture's own proportions once it loads.
                 void Fit()
                 {

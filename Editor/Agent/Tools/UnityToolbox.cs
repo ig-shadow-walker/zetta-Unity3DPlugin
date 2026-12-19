@@ -67,6 +67,8 @@ namespace Zetta3D.Editor.Agent
             // The System Creator (2026-12-05): a sandbox scene per system, and a play test that reports back.
             ["system_sandbox"] = Sync(SystemTools.Sandbox),
             ["play_test"] = Async(SystemTools.PlayTest),
+            // Skills from the Zetta skill catalog (protocol v1.15): plain-text playbooks in Assets/Zetta3D/Skills.
+            ["install_skill"] = Async(SkillTools.Install),
             ["execute_menu_item"] = Sync(SceneTools.MenuItem, true),
             ["undo"] = Sync(SceneTools.Undo_),
             ["build_pipeline"] = Async(ZettaTools.BuildPipeline),
@@ -232,6 +234,7 @@ namespace Zetta3D.Editor.Agent
                             default: return "Checking the sandbox";
                         }
                     case "play_test": return "Playing the scene to test it";
+                    case "install_skill": return $"Installing the {S(i, "name")} skill";
                     case "execute_menu_item": return $"Running menu {S(i, "path")}";
                     case "undo":
                         var steps = Args.Int(i, "steps", 1, 1, 20);
@@ -337,6 +340,7 @@ namespace Zetta3D.Editor.Agent
                             ? $"Opens a sandbox scene for {S(i, "name")} in Assets/Systems/. Unity asks you to save unsaved changes first."
                             : $"Sandbox: {S(i, "action")}";
                     case "play_test": return $"Enters Play mode for up to {Args.ToFloat(Args.Get(i, "seconds")) ?? 8f:0} s, then exits.";
+                    case "install_skill": return $"Installs the skill \"{S(i, "name")}\" from the Zetta skill catalog into {SkillTools.Root}/{S(i, "name")}/ (plain-text files only).";
                     case "undo": return $"Undo {Args.Int(i, "steps", 1, 1, 20)} step(s).";
                     case "generate_image_with_references":
                     case "edit_image":
@@ -431,6 +435,7 @@ namespace Zetta3D.Editor.Agent
             Try("packages", () => new JArray(ProjectInfo.Packages().Take(80)));
             Try("hierarchy", () => SceneTools.SnapshotOutline(3, 20_000));
             Try("scriptFolders", () => new JArray(ProjectInfo.ScriptFolders()));
+            Try("projectSkills", SkillTools.SnapshotList);
             return snapshot;
         }
 

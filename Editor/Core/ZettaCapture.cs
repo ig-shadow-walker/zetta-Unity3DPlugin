@@ -15,6 +15,9 @@ namespace Zetta3D.Editor
         {
             public string Label;
             public byte[] Jpeg;
+
+            /// <summary>Screen Space - Overlay canvases drawn into a Game picture through its camera.</summary>
+            public int Overlays;
         }
 
         /// <summary>PNG bytes of any texture, readable or not (blit through a RenderTexture).</summary>
@@ -71,13 +74,138 @@ namespace Zetta3D.Editor
             return new Shot { Label = "Scene view (current)", Jpeg = Render(view.camera, w, h) };
         }
 
-        /// <summary>The main camera (or the first enabled camera) — what the player would see.</summary>
-        public static Shot GameView(int width = 768)
+        /// <summary>
+        /// The main camera (or the first enabled camera) — what the player would see, HUD included.
+        /// <paramref name="aspect"/> (width ÷ height) pictures another screen shape than the Game view's: 0 keeps the
+        /// Game view's. With one, <paramref name="width"/> is the picture's longer side.
+        /// </summary>
+        public static Shot GameView(int width = 768, float aspect = 0f)
         {
             var camera = Camera.main ?? ZettaScene.All<Camera>().FirstOrDefault(c => c.enabled && c.gameObject.activeInHierarchy && c.targetTexture == null);
             if (camera == null) return null;
-            var (w, h) = Size(camera, width);
-            return new Shot { Label = $"Game view ({camera.name})", Jpeg = Render(camera, w, h) };
+            int w, h;
+            if (aspect > 0f)
+            {
+                aspect = Mathf.Clamp(aspect, 0.4f, 2.5f);
+                w = aspect >= 1f ? width : Mathf.Max(64, Mathf.RoundToInt(width * aspect));
+                h = aspect >= 1f ? Mathf.Max(64, Mathf.RoundToInt(width / aspect)) : width;
+            }
+            else
+                (w, h) = Size(camera, width);
+            var jpeg = RenderGame(camera, w, h, out var overlays);
+            return new Shot { Label = $"Game view ({camera.name})", Jpeg = jpeg, Overlays = overlays };
+        }
+
+        /// <summary>What to tell the agent about a Game picture that has overlay canvases in it.</summary>
+        public static string OverlayNote(int overlays) =>
+            $"{overlays} Screen Space - Overlay canvas{(overlays == 1 ? " is" : "es are")} drawn into the picture through the camera, so the HUD is in it; " +
+            "post-processing touches the HUD here, which it does not on screen. UI Toolkit panels are not in the picture.";
+
+        /// <summary>A Screen Space - Overlay canvas as it was, while it is drawn through the camera for a picture.</summary>
+        struct MovedCanvas
+        {
+            public Canvas Canvas;
+            public Camera WorldCamera;
+            public float PlaneDistance;
+            public float ScaleFactor;
+        }
+
+        /// <summary>
+        /// The game camera into a picture, with the HUD. A Screen Space - Overlay canvas is drawn by Unity straight onto
+        /// the screen, after every camera, so a camera rendered into a texture never has it — and a HUD is most of what
+        /// there is to check in a game's picture. For the one render each such canvas becomes Screen Space - Camera on
+        /// this camera, just past its near plane, scaled as its CanvasScaler would scale it on a screen of the
+        /// picture's shape; then everything is put back. Nothing is recorded for Undo and nothing is marked dirty.
+        /// </summary>
+        static byte[] RenderGame(Camera camera, int width, int height, out int overlays)
+        {
+            var rt = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            rt.antiAliasing = 4;
+            var target = camera.targetTexture;
+            var mask = camera.cullingMask;
+            var moved = new List<MovedCanvas>();
+            Texture2D texture;
+            // The texture first: a camera canvas takes its size from the camera's target.
+            camera.targetTexture = rt;
+            try
+            {
+                foreach (var canvas in ZettaScene.All<Canvas>().ToList())
+                {
+                    if (!canvas.isActiveAndEnabled || !canvas.isRootCanvas || canvas.renderMode != RenderMode.ScreenSpaceOverlay) continue;
+                    if (canvas.targetDisplay != camera.targetDisplay) continue;
+                    var scale = ScaleFor(canvas, canvas.pixelRect.size, width, height);
+                    moved.Add(new MovedCanvas { Canvas = canvas, WorldCamera = canvas.worldCamera, PlaneDistance = canvas.planeDistance, ScaleFactor = canvas.scaleFactor });
+                    canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                    canvas.worldCamera = camera;
+                    canvas.planeDistance = camera.nearClipPlane * 1.05f + 0.001f;
+                    if (scale > 0f) canvas.scaleFactor = scale;
+                    // A camera that leaves the UI layer to the overlay would draw none of it.
+                    camera.cullingMask |= 1 << canvas.gameObject.layer;
+                }
+                if (moved.Count > 0) Canvas.ForceUpdateCanvases();
+                camera.Render();
+                texture = Read(rt);
+            }
+            finally
+            {
+                foreach (var m in moved)
+                {
+                    if (m.Canvas == null) continue;
+                    m.Canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                    m.Canvas.worldCamera = m.WorldCamera;
+                    m.Canvas.planeDistance = m.PlaneDistance;
+                    m.Canvas.scaleFactor = m.ScaleFactor;
+                }
+                camera.cullingMask = mask;
+                camera.targetTexture = target;
+                if (moved.Count > 0) Canvas.ForceUpdateCanvases();
+                RenderTexture.ReleaseTemporary(rt);
+            }
+            overlays = moved.Count;
+            var jpeg = texture.EncodeToJPG(82);
+            Object.DestroyImmediate(texture);
+            return jpeg;
+        }
+
+        /// <summary>
+        /// The scale factor that lays a canvas out in a width × height picture the way its CanvasScaler lays it out on
+        /// a screen of that shape. <paramref name="screen"/> is the real screen the canvas is on now. The same shape
+        /// only shrinks what the scaler already chose; another shape (a phone held upright, pictured from a wide Game
+        /// view) redoes the scaler's sum for a screen with the same longer side. UnityEngine.UI is a package this
+        /// assembly does not reference, so the scaler is read through its serialized fields. 0 = leave it alone.
+        /// </summary>
+        static float ScaleFor(Canvas canvas, Vector2 screen, int width, int height)
+        {
+            if (screen.x < 1f || screen.y < 1f) return 0f;
+            var longSide = Mathf.Max(screen.x, screen.y);
+            var simulated = width >= height
+                ? new Vector2(longSide, longSide * height / width)
+                : new Vector2(longSide * width / height, longSide);
+            var factor = canvas.scaleFactor;
+            var sameShape = Mathf.Abs(simulated.x - screen.x) <= 1f && Mathf.Abs(simulated.y - screen.y) <= 1f;
+            var scaler = sameShape ? null : canvas.GetComponent("CanvasScaler");
+            if (scaler != null)
+            {
+                using var so = new SerializedObject(scaler);
+                var mode = so.FindProperty("m_UiScaleMode");
+                var reference = so.FindProperty("m_ReferenceResolution");
+                var match = so.FindProperty("m_ScreenMatchMode");
+                var blend = so.FindProperty("m_MatchWidthOrHeight");
+                // 1 = Scale With Screen Size. Constant pixel and physical sizes do not depend on the screen's shape.
+                if (mode != null && reference != null && match != null && blend != null && mode.intValue == 1 &&
+                    reference.vector2Value.x > 0f && reference.vector2Value.y > 0f)
+                {
+                    var sx = simulated.x / reference.vector2Value.x;
+                    var sy = simulated.y / reference.vector2Value.y;
+                    factor = match.intValue switch
+                    {
+                        1 => Mathf.Min(sx, sy), // Expand
+                        2 => Mathf.Max(sx, sy), // Shrink
+                        _ => Mathf.Pow(2f, Mathf.Lerp(Mathf.Log(sx, 2f), Mathf.Log(sy, 2f), blend.floatValue)),
+                    };
+                }
+            }
+            return factor * height / simulated.y;
         }
 
         public static Bounds BoundsOf(GameObject target)

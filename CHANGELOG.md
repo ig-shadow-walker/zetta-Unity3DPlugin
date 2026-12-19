@@ -1,5 +1,55 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Characters with garment cloth.** A character dressed in zetta3d.ai's Garment Physics tab imports with its cloth
+  set up, moving as it does in the web preview: the plugin runs the same cloth as zetta3d.ai (the **Zetta Garment
+  Cloth** component on the character), with the garment's fabric, the points held to the body, what you painted with
+  the cloth brush, and the body's own shape to stay out of. From My Generations it happens by itself — the outfit's
+  settings are saved beside the model as `<name>.outfit.json`, and the cloth made from them as `<name>.cloth.asset`.
+  By hand, drop the GLB with its `<name>.outfit.json` beside it, and the cloth is set up when the model is put in a
+  scene; **GameObject › Zetta 3D › Set Up Garment Cloth** does it on demand. A `<name>.unity-cloth.json` on its own
+  still sets up Unity's Cloth component. Dressed characters always import as GLB, whatever the preferred format,
+  since the cloth is read from it.
+- Agent: **Skills.** Skills are playbooks for whole kinds of jobs, such as a save system, published online with
+  their author, description and version, so new ones arrive without a plugin update. Click **Skills** in the chat
+  box to see them all, and **Add to project** to download one into `Assets/Zetta3D/Skills/<name>/`. The agent
+  follows the skills you add, and can also search for and add one itself before a bigger job. Added skills are
+  plain-text files in your project (templates come as `.txt`, so nothing compiles) and go into version control with
+  your game. **Update** appears when a newer version is out; **Open** and **Remove** are beside it. The list also
+  opens in its own window from **Window › Zetta 3D › Agent Skills** or **⚙ › Skills…**.
+- Agent: **the agent sees your HUD.** Pictures of the Game view — the ones the agent takes to check its work, and the
+  one you attach from the chat — now include Screen Space - Overlay canvases: health bars, menus and touch controls
+  were missing from them before, because Unity draws that kind of canvas onto the screen after the camera. Your
+  canvases are not changed. UI Toolkit panels are not in these pictures yet.
+- Agent: **play tests take a picture at the moment that matters.** A test script can log
+  `[ZettaTest] CAPTURE: paused` and the agent gets a picture of the Game view right then, by name, instead of only
+  pictures spread over the run. `[ZettaTest] CAPTURE 9x16: hud on a phone` pictures another screen shape, so a layout
+  can be checked upright and wide without changing your Game view. Up to four pictures a test.
+
+### Changed
+- Generate 3D and Smart 3D open as on zetta3d.ai: **Enhance input image** and **Real-world scale** on, **Remove
+  background** off. The same defaults for a new generate step in a pipeline.
+
+### Fixed
+- **FBX models come in with their textures.** An FBX from My Generations carries its pictures inside it, but Unity
+  left them packed (and never reads roughness or metallic from an FBX), so the model came in untextured. The plugin
+  now unpacks them into a `Textures` folder beside the model and makes the render pipeline's own Lit material
+  (URP, HDRP or Built-in) in `Materials`, with colour, normal map, and metallic and roughness packed into one
+  metallic-smoothness map — the model looks as it does on zetta3d.ai. For an FBX already in your project, select it
+  and choose **Assets › Zetta 3D › Set Up FBX Materials**.
+- **Garment cloth stays out of the body.** Unity's own cloth meets at most 16 capsules and pushes cloth out of one
+  by its nearest side, so a knee lifting through a robe left the robe behind the leg. Garments now run on zetta3d.ai's
+  own cloth, which keeps them out of the body's real shape and out by the side they came in by. Run **GameObject ›
+  Zetta 3D › Set Up Garment Cloth** again on a character set up before: its Unity Cloth and capsule colliders are
+  replaced.
+- **Library pictures show again.** Thumbnails from Zetta N3, N2.5, Np1 and Np1.5 are WebP, which Unity can't read,
+  so most tiles in My Generations (and the pickers, pipeline results and agent library) were empty grey squares.
+  They're now fetched as PNG, sized for the tile. A model with no picture at all shows the icon of the job that made
+  it, in that tool's colour, as on zetta3d.ai: an arrow for an upload, a shirt for a dressed character, scissors for
+  a segmentation, a bone for a rig, a brush for AI texturing, and a box for an ordinary generation.
+
 ## [0.7.10] - 2026-12-09
 
 ### Added

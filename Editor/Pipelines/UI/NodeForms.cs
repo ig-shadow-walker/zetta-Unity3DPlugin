@@ -654,8 +654,8 @@ namespace Zetta3D.Editor.Pipelines.UI
             }
             host.Add(ZettaUI.FieldLabel("Title"));
             NodeForms.Words(host, ctx, null, "title", "Name this generation", 255, false);
-            NodeForms.Check(host, ctx, "Remove background", "removeBackground", true, "The background is removed from the picture coming in before the model is made from it.");
-            var autofix = NodeForms.Check(host, ctx, "Enhance input image  · Free", "autofixImage", false, "Cleans up the picture before the model is built from it.");
+            NodeForms.Check(host, ctx, "Remove background", "removeBackground", false, "The background is removed from the picture coming in before the model is made from it.");
+            var autofix = NodeForms.Check(host, ctx, "Enhance input image  · Free", "autofixImage", true, "Cleans up the picture before the model is built from it.");
 
             // Generation Engine.
             var engineBox = new VisualElement();
@@ -723,7 +723,7 @@ namespace Zetta3D.Editor.Pipelines.UI
             host.Add(isPrivate);
 
             var advanced = new Foldout { text = "Advanced controls", value = false }.Classes("z-foldout");
-            var scale = NodeForms.Check(advanced, ctx, "Real-world scale  · Free", "realWorldScale", false, "Sizes the model in metres, as the object would be.");
+            var scale = NodeForms.Check(advanced, ctx, "Real-world scale  · Free", "realWorldScale", true, "Sizes the model in metres, as the object would be.");
             NodeForms.Check(advanced, ctx, "Smaller file  · Free", "compressGeometry", false, "Compresses the geometry for a lighter download.");
             var exportUv = NodeForms.Check(advanced, ctx, "Export UV map  · Free", "exportUv", true, "Off is faster and produces a smaller file, but the mesh cannot be re-textured.");
             var delight = NodeForms.Check(advanced, ctx, "Remove baked-in lighting  · Free", "delight", false,

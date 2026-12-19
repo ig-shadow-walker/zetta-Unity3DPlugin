@@ -65,6 +65,7 @@ namespace Zetta3D.Editor.Agent
                     shots.Add(shot);
                     views.Add(new View { Label = shot.Label, Position = camera.transform.position, Rotation = camera.transform.rotation, Fov = camera.fieldOfView, Aspect = camera.aspect, Ortho = camera.orthographic, OrthoSize = camera.orthographicSize });
                     if (!EditorApplication.isPlaying) notes.Add("Rendered from the game camera in Edit mode (not playing).");
+                    if (shot.Overlays > 0) notes.Add(ZettaCapture.OverlayNote(shot.Overlays));
                 }
                 else
                 {

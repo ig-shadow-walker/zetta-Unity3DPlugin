@@ -102,7 +102,7 @@ namespace Zetta3D.Editor.Studio
                 return;
             }
             var thumb = new VisualElement().Classes("z-source-thumb");
-            ZettaUI.LoadInto(thumb, Source.ThumbnailUrl, "gen-" + Source.Id);
+            ZettaUI.ThumbnailInto(thumb, Source.ThumbnailUrl, "gen-" + Source.Id, Source.Feature);
             _current.Add(thumb);
             var text = new VisualElement().Classes("z-grow");
             text.Add(new Label(Source.DisplayTitle).Classes("z-tile-title"));
@@ -165,7 +165,7 @@ namespace Zetta3D.Editor.Studio
         {
             var tile = new VisualElement().Classes("z-tile", "z-tile--compact");
             var image = new VisualElement().Classes("z-tile-image");
-            ZettaUI.LoadInto(image, row.ThumbnailUrl, "gen-" + row.Id);
+            ZettaUI.ThumbnailInto(image, row.ThumbnailUrl, "gen-" + row.Id, row.Feature);
             tile.Add(image);
             tile.Add(new Label(row.DisplayTitle).Classes("z-tile-title"));
             var reason = _refuse?.Invoke(row);

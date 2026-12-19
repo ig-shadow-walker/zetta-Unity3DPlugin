@@ -167,6 +167,26 @@ The **My Generations** tab — everything you've made on Zetta 3D, on the web or
 
 Gaussian splats and worlds made on zetta3d.ai are listed too, but Unity can't use them; they open on the web.
 
+### Characters with garment cloth
+
+A character dressed in zetta3d.ai's **Garment Physics** tab comes into Unity with its cloth working, moving as it
+does in the web preview: each cloth garment (a cape, a skirt, a coat) runs on zetta3d.ai's own cloth, from the
+**Zetta Garment Cloth** component on the character — its fabric, the points held to the body as you painted them
+with the cloth brush, and the body's own shape to stay out of — so a knee lifting through a robe pushes the robe
+ahead of it rather than passing through. Garments set to follow the body or to stay rigid need nothing extra; they
+arrive rigged.
+
+- **From My Generations**, it happens by itself: the outfit's settings are saved beside the model as
+  `<name>.outfit.json`, and the cloth is set up when it is placed — now, or whenever you drag it into a scene later.
+- **By hand**, put the GLB in your project with its `<name>.outfit.json` beside it. Drag the model into a scene and
+  its cloth is set up. To do it on demand — or with a file from anywhere — select the model and choose
+  **GameObject › Zetta 3D › Set Up Garment Cloth**.
+
+The cloth made from the outfit is saved beside the model as `<name>.cloth.asset`; setting it up again makes it anew.
+It runs in Play mode, after the character's animation each frame; in the editor the garment shows as it was made.
+Turn the component off and the garment is drawn as a plain skinned mesh again. A `<name>.unity-cloth.json` on its
+own (zetta3d.ai's older download for Unity) still sets up Unity's own **Cloth** component with capsule colliders.
+
 ## 3D Pipelines
 
 The **Pipelines** tab — chain the Studio's tools into a reusable recipe on a node canvas: the same
@@ -222,7 +242,8 @@ does it in the Editor, and checks the result.
 - **Your code:** it reads and searches your scripts, knows the current compile errors, and reads the Console's
   errors, warnings and logs.
 - **What things look like:** it captures the Scene or Game view — the current angle, from around an object or
-  from above — and actually looks at the picture.
+  from above — and actually looks at the picture. Pictures of the Game view include your HUD when it is a Canvas
+  (Screen Space - Overlay canvases are drawn in; UI Toolkit panels are not yet).
 - **Your Zetta 3D library:** every model you've made, so it can reuse one before making something new.
 
 ### What it can do in Unity
@@ -303,6 +324,11 @@ because your scene uses the prefab, the change reaches it too.
 A play test runs with Unity's domain reload turned off, so it starts quickly; your Enter Play Mode settings are put
 back when it ends.
 
+A test script can ask for a picture at the moment it wants one checked: logging `[ZettaTest] CAPTURE: paused` gives
+the agent a picture of the Game view right then, by that name, and `[ZettaTest] CAPTURE 9x16: hud on a phone` pictures
+the camera and canvases at another screen shape without changing your Game view. A play test returns up to four
+pictures.
+
 ### Subagents
 
 For bigger jobs the agent hands part of the work to **subagents**: helpers with their own conversation and tools,
@@ -331,6 +357,21 @@ System Creator uses the Tester and the Reviewer as part of its steps.
   your key can use it, the others on the model you picked.
 - **Turn them off** under the message box, beside the thinking level: pick **No subagents** and the agent does all
   of the work itself — the System Creator's testing and review included. It applies from your next message.
+
+### Skills
+
+Skills are playbooks for whole kinds of jobs: a save system, a dialogue system, a menu flow. They are published
+online, each with its author, a description and a version, so new ones arrive without a plugin update.
+
+- **Add one to your project.** Click **Skills** in the chat box, beside **+**. The list shows every skill with its
+  author and what it is for. Click **Add to project** and the skill is downloaded and installed.
+- **The agent follows them.** It is told which skills the project has on every message, and reads a skill before
+  the job it is for. Before a bigger job it can also search the list and add a skill itself, and tells you in a line.
+- **They live in your project.** A skill is a folder under `Assets/Zetta3D/Skills/<name>/`: a `skill.json`, a
+  `SKILL.md` and the plain-text files it comes with. Templates are `.txt` files, so Unity never compiles them. They
+  go into version control with your game, and you can read or change them.
+- **Keep them up to date.** **Update** appears on a skill when a newer version is out. **Open** shows its `SKILL.md`
+  and **Remove** deletes it from the project. To keep the list open, use **Window › Zetta 3D › Agent Skills**.
 
 ### Pictures
 

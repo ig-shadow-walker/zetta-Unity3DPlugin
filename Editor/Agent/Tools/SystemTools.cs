@@ -20,7 +20,8 @@ namespace Zetta3D.Editor.Agent
     /// <c>system_sandbox</c> opens a system's sandbox scene — noting the scenes the user had open, after Unity has asked
     /// them to save their changes — and takes them back to those scenes afterwards. <c>play_test</c> plays the open scene
     /// for a few seconds and reports what happened: the "[ZettaTest]" checks the agent's test script logs, every error
-    /// and exception, and pictures of the Game view.
+    /// and exception, and pictures of the Game view — spread over the run, and at the moments the test asks for one
+    /// by logging "[ZettaTest] CAPTURE: a name" (2026-12-12).
     /// </summary>
     [InitializeOnLoad]
     static class SystemTools
@@ -32,6 +33,26 @@ namespace Zetta3D.Editor.Agent
         const string RestoreKey = "Zetta3D.Agent.PlayTestRestore";
 
         const string TestTag = "[ZettaTest]";
+
+        /// <summary>The most pictures one tool result carries.</summary>
+        const int MaxPictures = 4;
+
+        /// <summary>
+        /// A picture the test asks for by name, at the moment it logs the line: "[ZettaTest] CAPTURE: paused", or with
+        /// a screen shape, "[ZettaTest] CAPTURE 9x16: hud on a phone".
+        /// </summary>
+        static readonly Regex CaptureLine = new Regex(
+            @"\[ZettaTest\] CAPTURE(?:\s+(\d+(?:\.\d+)?)\s*[x:/]\s*(\d+(?:\.\d+)?))?\s*:\s*(.*)$",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+
+        /// <summary>The answer to a CAPTURE line, logged once the picture is taken (or refused), so a test can wait for it.</summary>
+        const string CapturedTag = "[ZettaTest] CAPTURED";
+
+        class Picture
+        {
+            public byte[] Jpeg;
+            public string Label;
+        }
 
         /// <summary>
         /// Playing, or on the way in or out. Both flags: right after ExitPlaymode the "will change" one already reads
@@ -227,9 +248,21 @@ namespace Zetta3D.Editor.Agent
             EditorSettings.enterPlayModeOptions = options | EnterPlayModeOptions.DisableDomainReload;
 
             var mark = DateTime.Now;
-            var shots = new List<byte[]>();
+            var shots = new List<Picture>();
+            var overlays = 0;
+            var asked = 0;
+            var refused = 0;
             var played = 0.0;
             var ending = "the time ran out";
+
+            void Take(string label, float aspect)
+            {
+                var shot = ZettaCapture.GameView(width, aspect);
+                if (shot?.Jpeg == null || shot.Jpeg.Length == 0) return;
+                shots.Add(new Picture { Jpeg = shot.Jpeg, Label = label });
+                overlays = Math.Max(overlays, shot.Overlays);
+            }
+
             try
             {
                 ctx.Status("Entering Play mode…");
@@ -253,11 +286,39 @@ namespace Zetta3D.Editor.Agent
                         ending = "Play mode was stopped";
                         break;
                     }
-                    var done = ConsoleBuffer.Since(mark).Any(e => e.Message.Contains(TestTag + " DONE"));
+                    var logs = ConsoleBuffer.Since(mark);
+                    var done = logs.Any(e => e.Message.Contains(TestTag + " DONE"));
+
+                    // Pictures the test asks for by name, taken as soon as its line is seen. Each is answered with a
+                    // CAPTURED line the test can wait for — which also keeps two requests with the same name apart in
+                    // the console buffer (it folds a repeated message into the one before it).
+                    var requests = logs.Select(e => CaptureLine.Match(e.Message)).Where(m => m.Success).ToList();
+                    // The buffer holds the last 500 messages: in a very chatty run the oldest requests drop out of it.
+                    if (asked > requests.Count) asked = requests.Count;
+                    for (; asked < requests.Count; asked++)
+                    {
+                        var request = requests[asked];
+                        var label = Fmt.Short(request.Groups[3].Value.Trim(), 80);
+                        if (label.Length == 0) label = $"capture {asked + 1}";
+                        var aspect = 0f;
+                        if (request.Groups[1].Success &&
+                            float.TryParse(request.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var across) &&
+                            float.TryParse(request.Groups[2].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var down) &&
+                            across > 0f && down > 0f)
+                            aspect = across / down;
+                        if (shots.Count >= MaxPictures)
+                        {
+                            refused++;
+                            Debug.Log($"{CapturedTag}: {label} — not taken, {MaxPictures} pictures is the most one play test returns");
+                            continue;
+                        }
+                        Take(aspect > 0f ? $"{label} ({request.Groups[1].Value}×{request.Groups[2].Value})" : label, aspect);
+                        Debug.Log($"{CapturedTag}: {label}");
+                    }
+
                     if (next < captures && (played >= CaptureAt(next) || done))
                     {
-                        var shot = ZettaCapture.GameView(width);
-                        if (shot?.Jpeg != null && shot.Jpeg.Length > 0) shots.Add(shot.Jpeg);
+                        if (shots.Count < MaxPictures) Take($"at {played:0.0} s", 0f);
                         next++;
                     }
                     if (done)
@@ -279,12 +340,13 @@ namespace Zetta3D.Editor.Agent
                 RestorePlayModeOptions();
             }
 
-            return Report(sceneName, played, ending, ConsoleBuffer.Since(mark), shots);
+            return Report(sceneName, played, ending, ConsoleBuffer.Since(mark), shots, overlays, refused);
         }
 
-        static ToolResult Report(string sceneName, double played, string ending, List<ConsoleBuffer.Logged> logs, List<byte[]> shots)
+        static ToolResult Report(string sceneName, double played, string ending, List<ConsoleBuffer.Logged> logs, List<Picture> shots, int overlays, int refused)
         {
-            var tests = logs.Where(l => l.Message.Contains(TestTag)).ToList();
+            // The CAPTURE / CAPTURED lines are the pictures' own bookkeeping; the pictures are listed instead.
+            var tests = logs.Where(l => l.Message.Contains(TestTag) && !l.Message.Contains(TestTag + " CAPTURE")).ToList();
             var passes = tests.Where(l => l.Message.Contains(TestTag + " PASS")).ToList();
             var fails = tests.Where(l => l.Message.Contains(TestTag + " FAIL")).ToList();
             var errors = logs.Where(l => l.Kind == "error" && !l.Message.Contains(TestTag)).ToList();
@@ -314,10 +376,16 @@ namespace Zetta3D.Editor.Agent
                 foreach (var w in warnings.Take(5)) sb.AppendLine("  " + Fmt.Short(Fmt.FirstLine(w.Message), 200));
             }
             if (others > 0) sb.AppendLine($"{Fmt.Plural(others, "other log line")} (console_logs shows them).");
-            if (shots.Count > 0) sb.AppendLine($"{Fmt.Plural(shots.Count, "picture")} of the Game view, in order, during the run.");
+            if (shots.Count > 0)
+            {
+                sb.AppendLine($"{Fmt.Plural(shots.Count, "picture")} of the Game view, in order: {string.Join("; ", shots.Select((s, i) => $"{i + 1} {s.Label}"))}.");
+                if (overlays > 0) sb.AppendLine(ZettaCapture.OverlayNote(overlays));
+            }
+            if (refused > 0)
+                sb.AppendLine($"{Fmt.Plural(refused, "more picture")} the test asked for {(refused == 1 ? "was" : "were")} not taken: {MaxPictures} is the most one play test returns. Run it again for the rest.");
 
             var result = ToolResult.Ok(sb.ToString().TrimEnd());
-            if (shots.Count > 0) result.Images = shots.Select(ToolImage.Jpeg).ToList();
+            if (shots.Count > 0) result.Images = shots.Select(s => ToolImage.Jpeg(s.Jpeg)).ToList();
             return result;
         }
 

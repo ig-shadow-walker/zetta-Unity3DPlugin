@@ -298,7 +298,7 @@ namespace Zetta3D.Editor.Studio
             var splat = row.IsSplat;
             var tile = new VisualElement().Classes("z-tile");
             var image = new VisualElement().Classes("z-tile-image");
-            ZettaUI.LoadInto(image, row.ThumbnailUrl, "gen-" + row.Id);
+            ZettaUI.ThumbnailInto(image, row.ThumbnailUrl, "gen-" + row.Id, row.Feature);
             tile.Add(image);
             var check = ZettaUI.Chip("Selected", "signal").Classes("z-tile-check").Visible(false);
             image.Add(check);
@@ -507,7 +507,7 @@ namespace Zetta3D.Editor.Studio
             var card = new VisualElement().Classes("z-tile", "z-run-card");
             var cover = new VisualElement().Classes("z-tile-image");
             var shown = group.Members.FirstOrDefault(m => !string.IsNullOrEmpty(m.ThumbnailUrl)) ?? group.Members.FirstOrDefault();
-            if (shown != null) ZettaUI.LoadInto(cover, shown.ThumbnailUrl, "gen-" + shown.Id);
+            if (shown != null) ZettaUI.ThumbnailInto(cover, shown.ThumbnailUrl, "gen-" + shown.Id, shown.Feature);
             // The model count on a little stack of cards (the web's Layers mark), drawn — no font has to have a glyph for it.
             var badge = new VisualElement().Classes("z-run-count");
             badge.tooltip = count == 1 ? "1 model" : $"{count} models";
@@ -564,7 +564,7 @@ namespace Zetta3D.Editor.Studio
             {
                 var thumb = new VisualElement().Classes("z-run-thumb");
                 thumb.style.left = i * 8;
-                ZettaUI.LoadInto(thumb, fanned[i].ThumbnailUrl, "gen-" + fanned[i].Id);
+                ZettaUI.ThumbnailInto(thumb, fanned[i].ThumbnailUrl, "gen-" + fanned[i].Id, fanned[i].Feature);
                 thumbs.Add(thumb);
             }
             head.Add(thumbs);

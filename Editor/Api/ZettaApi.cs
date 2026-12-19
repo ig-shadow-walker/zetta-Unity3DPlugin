@@ -109,6 +109,13 @@ namespace Zetta3D.Editor
             return (await ZettaHttp.GetAsync(path))["url"]?.ToString();
         }
 
+        /// <summary>
+        /// The outfit config of a model dressed in zetta3d.ai's Garment Physics tab (<c>zetta-outfit</c>), or null when the
+        /// model has none — its garments, their fabric and held points, and the body's colliders (2026-12-18).
+        /// </summary>
+        public static async Task<JObject> OutfitConfigAsync(long postId) =>
+            (await ZettaHttp.GetAsync($"/outfits/by-post/{postId}"))["config"] as JObject;
+
         public static async Task<Generation> UpdateGenerationAsync(long id, string title = null, IEnumerable<string> tags = null, string availability = null)
         {
             var body = new JObject();

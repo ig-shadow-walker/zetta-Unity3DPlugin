@@ -210,7 +210,8 @@ namespace Zetta3D.Editor.Agent
             tile.userData = item.Key;
             var image = new VisualElement().Classes("z-agent-lib-image");
             // The same cache keys as the 3D Studio's library, so a picture loaded there is not fetched again.
-            ZettaUI.LoadInto(image, item.ThumbUrl, (item.Kind == "model" ? "gen-" : "img-") + item.Id);
+            if (item.Kind == "model") ZettaUI.ThumbnailInto(image, item.ThumbUrl, "gen-" + item.Id, item.Feature);
+            else ZettaUI.LoadInto(image, item.ThumbUrl, "img-" + item.Id);
             image.Add(new Label("✓").Classes("z-agent-lib-check"));
             tile.Add(image);
             tile.Add(new Label(item.Path).Classes("z-agent-lib-title"));

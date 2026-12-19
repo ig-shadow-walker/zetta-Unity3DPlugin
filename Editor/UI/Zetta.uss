@@ -242,6 +242,9 @@
     -unity-background-scale-mode: scale-to-fit;
     margin-bottom: 4px;
 }
+/* A model with no picture: the job's icon in the middle of its tile (ZettaUI.ThumbnailInto). */
+.z-kind { position: absolute; left: 0; right: 0; top: 0; bottom: 0; align-items: center; justify-content: center; }
+.z-kind-icon { width: 40%; height: 40%; max-width: 32px; max-height: 32px; -unity-background-scale-mode: scale-to-fit; }
 .z-tile-title { -unity-font-style: bold; white-space: normal; overflow: hidden; max-height: 30px; }
 
 /* ── Login ─────────────────────────────────────────────────── */

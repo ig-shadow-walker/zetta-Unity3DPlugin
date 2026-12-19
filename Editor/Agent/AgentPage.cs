@@ -123,7 +123,7 @@ namespace Zetta3D.Editor.Agent
         {
             var shell = new VisualElement { style = { flexGrow = 1 } };
 
-            // Toolbar: chats, new chat, memory, library, settings.
+            // Toolbar: chats, memory, library, settings. A new chat starts from + New in the Chats panel.
             var bar = new VisualElement().Classes("z-row");
             bar.style.paddingLeft = 14;
             bar.style.paddingRight = 14;
@@ -132,7 +132,6 @@ namespace Zetta3D.Editor.Agent
             _historyButton = ZettaUI.Button("Chats", () => ToggleSide(_historyPanel), "z-button--ghost", "z-button--small");
             _historyButton.tooltip = "Your conversations in this project, beside the chat";
             bar.Add(_historyButton);
-            bar.Add(ZettaUI.Button("New chat", StartNewChat, "z-button--ghost", "z-button--small"));
             bar.Add(ZettaUI.Spacer());
             _memoryButton = ZettaUI.Button("Memory", ToggleMemory, "z-button--ghost", "z-button--small");
             _memoryButton.tooltip = "What the agent remembers about this project, and its brief";
@@ -278,6 +277,12 @@ namespace Zetta3D.Editor.Agent
             _attach.clicked += () => ShowAttachMenu(_attach.worldBound);
             _attach.tooltip = "Attach a picture of the Scene or Game view, or any file — or drag files onto the chat. Type @, or select items and press ⇧⌘M (Ctrl+Shift+M), to tag scene objects and project assets.";
             attach.Add(_attach);
+            // The skills users can add to the project: the Zetta skill catalog, in a popup above the button.
+            var skills = ZettaUI.Button("Skills", null, "z-composer-chip");
+            skills.name = "composer-skills";
+            skills.clicked += () => AgentSkillsPopup.Show(skills.worldBound);
+            skills.tooltip = "Browse skills (playbooks for whole kinds of jobs, like a save system) and add them to this project. The agent follows the ones you add.";
+            attach.Add(skills);
             bar.Add(attach);
 
             _pickers = new VisualElement().Classes("z-composer-group");
@@ -863,7 +868,8 @@ namespace Zetta3D.Editor.Agent
                     });
                     item.AddToClassList("z-attach-chip--library");
                     var picture = new VisualElement().Classes("z-attach-thumb");
-                    ZettaUI.LoadInto(picture, mention.ThumbUrl, (mention.Kind == "model" ? "gen-" : "img-") + mention.Id);
+                    if (mention.Kind == "model") ZettaUI.ThumbnailInto(picture, mention.ThumbUrl, "gen-" + mention.Id, mention.Feature);
+                    else ZettaUI.LoadInto(picture, mention.ThumbUrl, "img-" + mention.Id);
                     item.Insert(0, picture);
                     _attachments.Add(item);
                     continue;
@@ -1107,7 +1113,7 @@ namespace Zetta3D.Editor.Agent
                 {
                     var box = new VisualElement();
                     var image = new VisualElement().Classes("z-image-card");
-                    ZettaUI.LoadInto(image, item.ImageUrl, "agent-image-" + item.ImageId);
+                    ZettaUI.LoadInto(image, item.ImageUrl, "agent-image-" + item.ImageId, 1024);
                     box.Add(image);
                     var row = new VisualElement().Classes("z-row");
                     row.Add(ZettaUI.Hint(item.Text));
@@ -1835,6 +1841,7 @@ namespace Zetta3D.Editor.Agent
             menu.AddItem(new GUIContent("Subagents — helpers for bigger jobs"), ZettaPrefs.AgentSubagents, () => SetSubagents(!ZettaPrefs.AgentSubagents));
             menu.AddSeparator("");
             menu.AddDisabledItem(new GUIContent($"Tokens this chat: {AgentRuntime.State.TokensThisSession:N0}"));
+            menu.AddItem(new GUIContent("Skills…"), false, AgentSkillsWindow.Open);
             menu.AddItem(new GUIContent("Open 3D Studio"), false, () => EditorApplication.ExecuteMenuItem("Window/Zetta 3D/3D Studio"));
             menu.ShowAsContext();
         }

@@ -207,7 +207,7 @@ namespace Zetta3D.Editor.Pipelines.UI
                     {
                         var tile = new VisualElement().Classes("z-tile", "z-tile--compact");
                         var image = new VisualElement().Classes("z-tile-image");
-                        ZettaUI.LoadInto(image, item.ThumbnailUrl, "gen-" + item.Id);
+                        ZettaUI.ThumbnailInto(image, item.ThumbnailUrl, "gen-" + item.Id, item.Feature);
                         tile.Add(image);
                         tile.Add(new Label(item.DisplayTitle).Classes("z-tile-title"));
                         tile.Add(PickedChip());

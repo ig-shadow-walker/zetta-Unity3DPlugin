@@ -16,7 +16,8 @@ namespace Zetta3D.Editor.Studio
         const int N1Max = 1_480_000;
 
         public readonly GenerateOptions O;
-        public bool RemoveBackground = true;
+        /// <summary>Unchecked by default (Aryan, 2026-12-17 — was checked), as on the web.</summary>
+        public bool RemoveBackground = false;
         public event Action Changed;
 
         readonly bool _smart;
@@ -87,6 +88,10 @@ namespace Zetta3D.Editor.Studio
                 TextureAlignment = "geometry",
                 ExportUv = true,
                 ControlMode = true,
+                // On by default (Aryan, 2026-12-17), on Generate 3D and Smart 3D, as on the web. Real-world
+                // scale is sent only on a textured job.
+                AutofixImage = true,
+                RealWorldScale = true,
             };
             SetCount(DefaultCount, false);
             Build();

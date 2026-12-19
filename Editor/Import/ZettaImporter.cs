@@ -37,6 +37,9 @@ namespace Zetta3D.Editor
         /// <summary>Why a splat row (a Gaussian splat or world made on the web) cannot be imported.</summary>
         public const string SplatUnsupported = "Gaussian splats are not supported in Unity — open it on zetta3d.ai.";
 
+        /// <summary>A character dressed in zetta3d.ai's Garment Physics tab: it comes in with its garment cloth (<see cref="ZettaCloth"/>).</summary>
+        public const string OutfitFeature = "outfit";
+
         public class Placement
         {
             public Transform Parent;
@@ -62,6 +65,9 @@ namespace Zetta3D.Editor
             if (generation.Feature is "segmentation" or "smartSegmentation" && glbs.Count > 1)
                 return glbs.OrderBy(f => PartIndex(f.FileName)).ToList();
             if (generation.Feature == "worldMeshExport" && glbs.Count > 0)
+                return new List<ResultFile> { glbs[0] };
+            // A dressed character: always its GLB, whatever the preferred format — the garment cloth is read from it.
+            if (generation.Feature == OutfitFeature && glbs.Count > 0)
                 return new List<ResultFile> { glbs[0] };
 
             var preferred = ZettaProjectSettings.Instance.PreferredFormat == "fbx" ? new[] { "fbx", "glb" } : new[] { "glb", "fbx" };
@@ -120,6 +126,23 @@ namespace Zetta3D.Editor
                 }
             }
 
+            // A dressed character's outfit config, beside its GLB — the cloth is set up from it when the model is placed,
+            // now or whenever it is put in a scene later. Never fails the import.
+            string outfitFile = null;
+            if (generation.Feature == OutfitFeature && result.AssetPaths.Count == 1 && result.AssetPaths[0].EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    status?.Invoke("Getting the garments…");
+                    outfitFile = await ZettaCloth.SaveOutfitBesideAsync(generation.Id, result.AssetPaths[0]);
+                    if (outfitFile != null) result.AssetPaths.Add(outfitFile);
+                }
+                catch (Exception e)
+                {
+                    result.Note = "The garment cloth settings could not be fetched, so the garments come in without cloth: " + e.Message;
+                }
+            }
+
             WriteManifest(target, generation);
 
             status?.Invoke("Importing…");
@@ -128,13 +151,46 @@ namespace Zetta3D.Editor
             foreach (var path in result.AssetPaths)
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
 
+            // An FBX's pictures are packed inside it, and Unity's FBX import neither unpacks them nor reads roughness or
+            // metallic: unpack them and give it Lit materials, as zetta3d.ai shows it. Never fails the import.
+            foreach (var path in result.AssetPaths.Where(p => p.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                try
+                {
+                    status?.Invoke("Setting up the materials…");
+                    ZettaFbxMaterials.SetUp(path);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning($"[Zetta 3D] {Path.GetFileName(path)}: its textures could not be set up — {e.Message}. " +
+                                     "Try Assets › Zetta 3D › Set Up FBX Materials on it.");
+                }
+            }
+
             if (result.AssetPaths.Any(p => p.EndsWith(".glb")) && !GltfImporterPresent())
                 Debug.LogWarning("[Zetta 3D] GLB files need the glTFast package (com.unity.cloud.gltfast). Add it in the Package Manager, or set the preferred format to FBX in Zetta 3D settings.");
 
             if (IsCollider(generation))
                 result.Note = "This is a collider — a physics proxy. When placed it gets a MeshCollider on every mesh and its renderers are turned off.";
 
-            if (place != null) result.Placed = Place(generation, result.AssetPaths, place);
+            if (place != null) result.Placed = Place(generation, result.AssetPaths.Where(p => !ZettaClothFiles.IsClothFile(p)).ToList(), place);
+            if (result.Placed != null && outfitFile != null)
+            {
+                try
+                {
+                    // In the Console too, as when it is set up by hand: the cloth only shows in Play mode, so without a line
+                    // here nothing says it was done.
+                    var outcome = ZettaCloth.SetUp(result.Placed, outfitFile);
+                    result.Note = outcome.Message;
+                    if (outcome.Done) Debug.Log($"[Zetta 3D] {result.Placed.name}: {outcome.Message} It runs in Play mode.", result.Placed);
+                    else if (outcome.Notes.Count > 0) Debug.LogWarning($"[Zetta 3D] {result.Placed.name}: {outcome.Message}", result.Placed);
+                }
+                catch (Exception e)
+                {
+                    result.Note = "The garment cloth could not be set up: " + e.Message;
+                    Debug.LogWarning($"[Zetta 3D] {result.Placed.name}: {result.Note}", result.Placed);
+                }
+            }
 
             // Smart UV: the layout picture comes in beside the model. A missing picture never fails the import.
             if (generation.Feature == "uvUnwrap" && generation.UvLayout != null)

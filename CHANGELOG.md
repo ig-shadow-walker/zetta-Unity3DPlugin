@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 2026-12-19
 
 ### Added
 - Agent: **Character generation, built in.** Ask for a character and the agent follows the same playbook as Agent 3D

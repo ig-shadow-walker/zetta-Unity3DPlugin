@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0] - 2026-12-19
 
 ### Added
 - **Characters with garment cloth.** A character dressed in zetta3d.ai's Garment Physics tab imports with its cloth

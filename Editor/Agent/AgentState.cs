@@ -38,6 +38,11 @@ namespace Zetta3D.Editor.Agent
         public string Note;
         /// <summary>agent rows: Editor steps so far.</summary>
         public int Steps;
+        /// <summary>
+        /// Steps that are a skill in use: its title ("Character generation"). Drawn as "Using skill · &lt;title&gt;" rather
+        /// than as an ordinary step — set from use_skill's answer, or from a read_file of an installed skill's SKILL.md.
+        /// </summary>
+        public string Skill;
     }
 
     /// <summary>

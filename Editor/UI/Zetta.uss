@@ -266,6 +266,10 @@
 .z-step-dot--error { background-color: var(--z-error); }
 .z-step-dot--wait { background-color: var(--z-amber); }
 .z-step-text { color: var(--z-text-2); font-size: var(--z-fs-11); white-space: normal; flex-shrink: 1; }
+/* A skill in use (2026-12-19): a pill of its own among the steps, "Using skill · <name>", as Agent 3D shows it. */
+.z-skill { flex-direction: row; align-self: flex-start; align-items: center; flex-shrink: 0; margin: 4px 0; padding: 3px 10px; border-radius: 11px; border-width: 1px; border-color: var(--z-border-strong); }
+.z-skill-label { color: var(--z-text-2); font-size: var(--z-fs-11); margin: 0 4px 0 0; padding: 0; }
+.z-skill-name { color: var(--z-text); font-size: var(--z-fs-11); -unity-font-style: bold; margin: 0; padding: 0; white-space: normal; flex-shrink: 1; }
 .z-route { color: var(--z-text-2); font-size: var(--z-fs-10); margin: 2px 0 4px 2px; }
 .z-approval { background-color: rgba(224, 173, 106, 0.10); border-radius: 12px; padding: 10px; margin: 6px 0; }
 .z-composer { padding: 8px; background-color: var(--z-raised); border-top-width: 1px; border-top-color: var(--z-border); }

@@ -329,6 +329,24 @@ the agent a picture of the Game view right then, by that name, and `[ZettaTest] 
 the camera and canvases at another screen shape without changing your Game view. A play test returns up to four
 pictures.
 
+### Make a character
+
+Ask for a character — *"make me a fantasy knight with a sword and shield"*, a creature, a robot, a mascot — and
+the agent follows its **Character generation** playbook, the same one as Agent 3D on zetta3d.ai. It is built in:
+nothing to install.
+
+1. **Concept.** Two pictures: a front, side and back character design sheet, then a 3D-model render of the same
+   character. If the brief is thin it asks one question first, such as the style. Ask for changes until you like it;
+   when the design itself changes, the sheet is made again to match.
+2. **Break it down.** When you say to build it, the agent lists the character's basic parts — the body (with its
+   clothes and armour), the head, and each thing it holds — and asks you to confirm. Name more parts if you want
+   them split too.
+3. **A picture of each part.** Each part is redrawn whole from the render, the body in an A-pose with the legs apart
+   for rigging (a T-pose if you ask). The render and the sheet are saved to `Assets/Characters/<Name>/Concept/`.
+4. **A 3D model of each part.** One Generate card per part — the body as a clean, game-ready mesh, the head and the
+   items in full detail — each starting when you press **Generate**. The models arrive side by side under
+   `<Name> (parts)` in your scene. Then it offers to rig the body for Mecanim.
+
 ### Subagents
 
 For bigger jobs the agent hands part of the work to **subagents**: helpers with their own conversation and tools,
@@ -360,8 +378,12 @@ System Creator uses the Tester and the Reviewer as part of its steps.
 
 ### Skills
 
-Skills are playbooks for whole kinds of jobs: a save system, a dialogue system, a menu flow. They are published
-online, each with its author, a description and a version, so new ones arrive without a plugin update.
+Skills are playbooks for whole kinds of jobs: a save system, a dialogue system, a menu flow. Two come built into
+the agent — **System Creator** and **Character generation** — and more are published online, each with its author,
+a description and a version, so new ones arrive without a plugin update.
+
+- **You see when one is in use.** When the agent takes up a skill, built in or added to your project, the chat shows
+  it as its own row: **Using skill · Character generation**.
 
 - **Add one to your project.** Click **Skills** in the chat box, beside **+**. The list shows every skill with its
   author and what it is for. Click **Add to project** and the skill is downloaded and installed.

@@ -253,6 +253,10 @@ namespace Zetta3D.Editor.Agent
                             Client = item["side"]?.ToString() == "client",
                             Status = item["isError"]?.Value<bool>() == true ? "error" : "done",
                             Text = item["summary"]?.ToString() ?? AgentLabels.ServerTool(item["name"]?.ToString()),
+                            // A skill the conversation used comes back as the same "Using skill" row it had.
+                            Skill = item["isError"]?.Value<bool>() == true
+                                ? null
+                                : AgentLabels.SkillOfSummary(item["name"]?.ToString(), item["summary"]?.ToString()),
                         });
                     else
                     {
@@ -481,9 +485,12 @@ namespace Zetta3D.Editor.Agent
                     {
                         step.Status = isError ? "error" : "done";
                         if (isError) step.Detail = Shorten(evt["content"]?.ToString(), 240);
-                        // "SKILL: System Creator\n…" — the step names the skill the agent took up.
+                        // "SKILL: System Creator\n…" — the step becomes the skill the agent took up, shown as such.
                         else if (step.ToolName == "use_skill" && AgentLabels.SkillTitle(evt["content"]?.ToString()) is { } title)
-                            step.Text = $"Using the {title} skill";
+                        {
+                            step.Skill = title;
+                            step.Text = $"Using skill · {title}";
+                        }
                     }
                     var imageUrl = evt["imageUrl"]?.ToString();
                     if (!string.IsNullOrEmpty(imageUrl))
@@ -507,6 +514,7 @@ namespace Zetta3D.Editor.Agent
                         }
                         existing.Status = "waiting";
                         existing.Text = SafeDescribe(call);
+                        existing.Skill = AgentLabels.ProjectSkillRead(call.Name, call.Input);
                         if (!string.IsNullOrEmpty(call.Agent)) existing.AgentId = call.Agent;
                     }
                     break;
@@ -689,7 +697,12 @@ namespace Zetta3D.Editor.Agent
 
         static ChatItem AddStep(ClientToolCall call)
         {
-            var step = new ChatItem { Kind = "step", ToolName = call.Name, ToolUseId = call.ToolUseId, Client = true, Text = SafeDescribe(call), AgentId = call.Agent };
+            var step = new ChatItem
+            {
+                Kind = "step", ToolName = call.Name, ToolUseId = call.ToolUseId, Client = true, Text = SafeDescribe(call), AgentId = call.Agent,
+                // Reading an installed skill's SKILL.md is the agent taking that skill up.
+                Skill = AgentLabels.ProjectSkillRead(call.Name, call.Input),
+            };
             State.Items.Add(step);
             return step;
         }
@@ -1049,6 +1062,50 @@ namespace Zetta3D.Editor.Agent
             var end = content.IndexOf('\n');
             var title = (end < 0 ? content.Substring(7) : content.Substring(7, end - 7)).Trim();
             return title.Length > 0 ? title : null;
+        }
+
+        static readonly System.Text.RegularExpressions.Regex ProjectSkillFile =
+            new System.Text.RegularExpressions.Regex(@"^Assets/Zetta3D/Skills/([a-z][a-z0-9_-]{1,47})/SKILL\.md$");
+
+        static readonly System.Text.RegularExpressions.Regex ProjectSkillFirstPage =
+            new System.Text.RegularExpressions.Regex(@"^(Assets/Zetta3D/Skills/[^/\s]+/SKILL\.md) \(lines 1–");
+
+        /// <summary>
+        /// The installed skill a path is the playbook of — Assets/Zetta3D/Skills/&lt;name&gt;/SKILL.md — by its title
+        /// (skill.json's name; the folder name when it has none, or is no longer installed). Null for any other path.
+        /// </summary>
+        public static string ProjectSkillTitle(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            var match = ProjectSkillFile.Match(path.Trim().Replace('\\', '/'));
+            if (!match.Success) return null;
+            var name = match.Groups[1].Value;
+            var title = SkillTools.Find(name)?.Title;
+            return string.IsNullOrWhiteSpace(title) ? name : title.Trim();
+        }
+
+        /// <summary>
+        /// read_file of an installed skill's SKILL.md from its first line: the agent taking that skill up (the rules tell
+        /// it to read the playbook before the job). A later page of the same file is the same skill, not a new one.
+        /// </summary>
+        public static string ProjectSkillRead(string toolName, JObject input)
+        {
+            if (toolName != "read_file" || input == null) return null;
+            var start = input["startLine"];
+            if (start != null && start.Type == JTokenType.Integer && start.Value<int>() > 1) return null;
+            return ProjectSkillTitle(input["path"]?.ToString());
+        }
+
+        /// <summary>
+        /// A reopened conversation's tool row, by the first line of its answer: "SKILL: &lt;title&gt;" for use_skill, and
+        /// "Assets/Zetta3D/Skills/&lt;name&gt;/SKILL.md (lines 1–…" for the first page of a project skill. Null otherwise.
+        /// </summary>
+        public static string SkillOfSummary(string toolName, string summary)
+        {
+            if (toolName == "use_skill") return SkillTitle(summary);
+            if (toolName != "read_file" || string.IsNullOrEmpty(summary)) return null;
+            var match = ProjectSkillFirstPage.Match(summary);
+            return match.Success ? ProjectSkillTitle(match.Groups[1].Value) : null;
         }
 
         public static string Pending(string name) => name switch

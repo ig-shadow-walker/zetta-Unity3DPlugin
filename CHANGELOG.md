@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Agent: **Character generation, built in.** Ask for a character and the agent follows the same playbook as Agent 3D
+  on zetta3d.ai: a front, side and back design sheet and a 3D-model render; once you say to build it, a picture of
+  each part (the body in an A-pose for rigging, the head, each item it holds); then a Generate card per part, the
+  models arriving side by side in your scene. The concept is saved to `Assets/Characters/<Name>/Concept/`. Nothing
+  to install, and it works with earlier versions of the plugin too.
+- Agent: **you see when a skill is in use.** A skill the agent takes up now has a row of its own in the chat,
+  **Using skill · <name>**, set apart from the steps around it — for the built-in skills and for the ones added to
+  your project from **Skills**, which showed only as reading a file before. Reopened conversations show it too.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

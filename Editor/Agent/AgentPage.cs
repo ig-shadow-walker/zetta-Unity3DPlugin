@@ -906,7 +906,7 @@ namespace Zetta3D.Editor.Agent
 
         static string Signature(ChatItem i)
         {
-            var own = $"{i.Kind}|{i.Text?.Length}|{i.Text?.GetHashCode()}|{i.Status}|{i.Detail}|{i.Resolved}|{i.Options.Count}";
+            var own = $"{i.Kind}|{i.Text?.Length}|{i.Text?.GetHashCode()}|{i.Status}|{i.Detail}|{i.Resolved}|{i.Options.Count}|{i.Skill}";
             // A step that belongs to a subagent is drawn inside that subagent's row (or on its own, when the row is gone).
             if (i.Kind == "step" && i.AgentId != null) return own + "|" + (HasAgentRow(i.AgentId) ? "folded" : "loose");
             if (i.Kind != "agent") return own;
@@ -1077,7 +1077,8 @@ namespace Zetta3D.Editor.Agent
                 case "step":
                     // A subagent's step lives in its row; the conversation itself shows only that the subagent is working.
                     if (item.AgentId != null && HasAgentRow(item.AgentId)) return new VisualElement().Visible(false);
-                    return StepRow(item);
+                    // A skill in use stands out from the steps around it; one that failed to load stays a step with its error.
+                    return item.Skill != null && item.Status != "error" ? SkillRow(item) : StepRow(item);
                 case "agent":
                     return AgentRowView(item);
                 case "approval":
@@ -1457,6 +1458,20 @@ namespace Zetta3D.Editor.Agent
             if (!string.IsNullOrEmpty(item.Detail)) column.Add(new Label(item.Detail).Classes("z-hint"));
             row.Add(column);
             return row;
+        }
+
+        /// <summary>
+        /// A SKILL IN USE (2026-12-19), as Agent 3D shows it: a pill, "Using skill · Character generation", so the user can
+        /// see which playbook the agent is following for this job — a built-in one or one installed in the project.
+        /// </summary>
+        static VisualElement SkillRow(ChatItem item)
+        {
+            var pill = new VisualElement().Classes("z-skill");
+            pill.tooltip = "The agent is following this skill's playbook for the job.";
+            pill.Add(new Label("Using skill").Classes("z-skill-label"));
+            pill.Add(new Label("·").Classes("z-skill-label"));
+            pill.Add(new Label(item.Skill).Classes("z-skill-name"));
+            return pill;
         }
 
         static VisualElement StatusDot(string status)

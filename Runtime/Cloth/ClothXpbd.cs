@@ -27,7 +27,7 @@ namespace Zetta3D.Runtime
     /// frame: STRETCH (neighbours keep their length, may buckle closer), BEND (pairs two apart, softly), TETHER (never further
     /// from the handle that holds it than the cloth between), ANCHOR (never further from where the bones carry it than a reach
     /// that grows down the cloth), and SOLIDS LAST — out of a limb or the trunk BY THE SIDE IT CAME IN BY, so a knee lifting
-    /// through a robe never leaves the robe behind the leg. Plain arrays, no allocation while it runs.
+    /// through a robe never leaves the robe behind the leg. A hand is not a side to come in by: cloth stays under it (<see cref="ClothArms"/>). Plain arrays, no allocation while it runs.
     /// </summary>
     public sealed class ClothXpbd
     {
@@ -46,6 +46,15 @@ namespace Zetta3D.Runtime
         const double Air = 0.15;
         const double Clear = 0.012;
         const double Grip = 0.6;
+        /// <summary>
+        /// Cloth further out of the body than an arm by this much (metres) is not what lies over it: with a hand on a crossed
+        /// knee, "out" there points at the other hip, and the robe behind it was pulled through the body.
+        /// </summary>
+        const double ArmBeyond = 0.15;
+        /// <summary>The most an arm moves cloth in one small step (metres): cloth it takes hold of comes under it over a frame or two, never in a jump.</summary>
+        const double ArmPush = 0.01;
+        /// <summary>A hand may press cloth this far (metres) into a solid: a solid is a convex hull, fuller than the body in its hollows.</summary>
+        const double ArmGive = 0.02;
         const double Jump = 0.75;
         const int TurnPasses = 3;
         /// <summary>freedomPull: per second, at freedom ½.</summary>
@@ -81,7 +90,13 @@ namespace Zetta3D.Runtime
         readonly float[] _solidsBefore, _solidsStep, _solidsStepBefore, _madeOutside, _solidScene;
         double _scale;
 
-        public ClothXpbd(ClothRig rig, ClothFeel feel, IReadOnlyList<ClothSolid> shapes, double unit, float[] freedom = null)
+        readonly ClothUnderArms _arms;
+        readonly int _probes;
+        readonly float[] _armsBefore, _armsStep;
+        readonly int[] _underArms;
+
+        /// <param name="arms">The arms (<see cref="ClothArms"/>), for a garment they are kept out of; null for none.</param>
+        public ClothXpbd(ClothRig rig, ClothFeel feel, IReadOnlyList<ClothSolid> shapes, double unit, float[] freedom = null, ClothUnderArms arms = null)
         {
             _rig = rig;
             _feel = feel;
@@ -157,6 +172,16 @@ namespace Zetta3D.Runtime
             for (var i = 0; i < _madeOutside.Length; i++) _madeOutside[i] = float.PositiveInfinity;
             _solidScene = new float[_solidCount * 4];
             _scale = unit;
+
+            _arms = arms;
+            _probes = arms != null ? arms.Count : 0;
+            _armsBefore = new float[_probes * ClothArms.Probe];
+            _armsStep = new float[_probes * ClothArms.Probe];
+            var under = new List<int>();
+            if (arms != null)
+                for (var n = 0; n < _count; n++)
+                    if (arms.Under[n] == 1 && _held[n] == 0) under.Add(n);
+            _underArms = under.ToArray();
         }
 
         /// <summary>How many handles move (not held).</summary>
@@ -254,7 +279,6 @@ namespace Zetta3D.Runtime
 
         void PushOutOfSolids(float[] solids, float[] before, double ground)
         {
-            Array.Clear(_touched, 0, _touched.Length);
             var at = At;
             if (before != null)
             {
@@ -281,9 +305,10 @@ namespace Zetta3D.Runtime
                 var clear = Clear * _metre / s;
                 var ball = (shape.radius + clear) * s;
                 var inv = 1 / (s * s);
+                var ofArm = _arms != null && _arms.Solids[c] == 1;
                 for (var n = 0; n < _count; n++)
                 {
-                    if (_held[n] != 0) continue;
+                    if (_held[n] != 0 || (ofArm && _arms.Under[n] != 0)) continue;
                     double px = at[n * 3], py = at[n * 3 + 1], pz = at[n * 3 + 2];
                     var dx = px - _solidScene[c * 4];
                     var dy = py - _solidScene[c * 4 + 1];
@@ -317,9 +342,9 @@ namespace Zetta3D.Runtime
                     var face = -1;
                     if (came)
                     {
-                        var rx = _prev[n * 3] - from[m + 12];
-                        var ry = _prev[n * 3 + 1] - from[m + 13];
-                        var rz = _prev[n * 3 + 2] - from[m + 14];
+                        var rx = (double)_prev[n * 3] - from[m + 12];
+                        var ry = (double)_prev[n * 3 + 1] - from[m + 13];
+                        var rz = (double)_prev[n * 3 + 2] - from[m + 14];
                         face = EntryFace(
                             shape,
                             (from[m] * rx + from[m + 1] * ry + from[m + 2] * rz) * invBefore,
@@ -354,6 +379,45 @@ namespace Zetta3D.Runtime
                         at[n * 3 + 1] = (float)floor;
                         _touched[n] = 1;
                     }
+                }
+            }
+        }
+
+        /// <summary>
+        /// THE ARMS: cloth near a probe is no further out of the body than the probe's inner side. The bound is a bowl round the
+        /// way out — lowest at the probe, rising as the square of how far to the side — so it takes hold of nothing suddenly,
+        /// and it is as wide as the handles are apart. No handle is moved more than <paramref name="push"/>.
+        /// </summary>
+        void KeepUnderArms(double push)
+        {
+            var at = At;
+            var wide = _rig.Spacing * _scale;
+            var beyond = ArmBeyond * _metre;
+            var depth = _rig.Depth != null && _rig.Depth.Length == _count ? _rig.Depth : null;
+            for (var c = 0; c < _probes; c++)
+            {
+                var o = c * ClothArms.Probe;
+                double px = _armsStep[o], py = _armsStep[o + 1], pz = _armsStep[o + 2];
+                double dx = _armsStep[o + 3], dy = _armsStep[o + 4], dz = _armsStep[o + 5];
+                var least = _armsStep[o + 6] + Clear * _metre;
+                for (var u = 0; u < _underArms.Length; u++)
+                {
+                    var i = _underArms[u] * 3;
+                    var vx = at[i] - px;
+                    var vy = at[i + 1] - py;
+                    var vz = at[i + 2] - pz;
+                    var outward = vx * dx + vy * dy + vz * dz;
+                    var thick = least + (depth != null ? depth[_underArms[u]] * _scale : 0);
+                    // Under the bowl's lowest point already, or so far out that it is not this arm's to press.
+                    if (outward <= -thick || outward > beyond) continue;
+                    var aside = vx * vx + vy * vy + vz * vz - outward * outward;
+                    var most = aside / (2 * Math.Max(thick, wide)) - thick;
+                    if (outward <= most) continue;
+                    var back = Math.Min(push, outward - most);
+                    at[i] = (float)(at[i] - dx * back);
+                    at[i + 1] = (float)(at[i + 1] - dy * back);
+                    at[i + 2] = (float)(at[i + 2] - dz * back);
+                    _touched[_underArms[u]] = 1;
                 }
             }
         }
@@ -450,8 +514,11 @@ namespace Zetta3D.Runtime
                 if (!double.IsInfinity(reach) && !double.IsNaN(reach)) ClampWithin(at, i, toBase[i], toBase[i + 1], toBase[i + 2], reach);
             }
 
-            // SOLIDS, last: they win.
+            // THE ARMS, then the SOLIDS: cloth pressed by a hand stops at the skin, give or take a hull's hollows.
+            Array.Clear(_touched, 0, _touched.Length);
+            if (_probes > 0) KeepUnderArms(ArmPush * _metre);
             PushOutOfSolids(solids, solidsFrom, ground);
+            if (_probes > 0) KeepUnderArms(ArmGive * _metre);
 
             for (var n = 0; n < _count; n++)
             {
@@ -553,8 +620,8 @@ namespace Zetta3D.Runtime
             }
         }
 
-        /// <summary>Puts the cloth on the body, hanging and still. <paramref name="ground"/>: −∞ for none.</summary>
-        public void Reset(float[] baseNow, float[] solids, double ground)
+        /// <summary>Puts the cloth on the body, hanging and still. <paramref name="ground"/>: −∞ for none; <paramref name="armsNow"/>: as <see cref="Advance"/>.</summary>
+        public void Reset(float[] baseNow, float[] solids, double ground, float[] armsNow = null)
         {
             _scale = ScaleNow(baseNow);
             Array.Copy(baseNow, At, _count * 3);
@@ -569,20 +636,34 @@ namespace Zetta3D.Runtime
                 Turn[n * 4 + 2] = 0;
                 Turn[n * 4 + 3] = 1;
             }
+            var withArms = armsNow != null && _probes > 0;
+            if (withArms)
+            {
+                Array.Copy(armsNow, _armsBefore, _armsBefore.Length);
+                Array.Copy(armsNow, _armsStep, _armsStep.Length);
+                KeepUnderArms(double.PositiveInfinity);
+            }
             PushOutOfSolids(solids, null, ground);
+            if (withArms)
+            {
+                KeepUnderArms(ArmGive * _metre);
+                // Where it is put is where it starts: no speed from being put there.
+                Array.Copy(At, _prev, _count * 3);
+            }
             _started = true;
         }
 
         /// <summary>
         /// Advances the cloth <paramref name="dt"/> seconds to a new pose. <paramref name="baseNow"/>: where the bones carry each
         /// handle now; <paramref name="solids"/>: each solid's own-space-to-scene matrix now (16 numbers each, column-major);
-        /// <paramref name="ground"/>: how high the ground is (−∞ for none).
+        /// <paramref name="ground"/>: how high the ground is (−∞ for none); <paramref name="armsNow"/>: the arms' probes now
+        /// (<see cref="ClothArms.Read"/>), null where the cloth was made without them.
         /// </summary>
-        public void Advance(double dt, float[] baseNow, float[] solids, double ground)
+        public void Advance(double dt, float[] baseNow, float[] solids, double ground, float[] armsNow = null)
         {
             if (!_started)
             {
-                Reset(baseNow, solids, ground);
+                Reset(baseNow, solids, ground, armsNow);
                 return;
             }
             if (!(dt > 0)) return;
@@ -591,7 +672,7 @@ namespace Zetta3D.Runtime
                 jumped = Math.Max(jumped, Sq((double)baseNow[i] - _baseBefore[i]) + Sq((double)baseNow[i + 1] - _baseBefore[i + 1]) + Sq((double)baseNow[i + 2] - _baseBefore[i + 2]));
             if (Math.Sqrt(jumped) > Jump * _metre)
             {
-                Reset(baseNow, solids, ground);
+                Reset(baseNow, solids, ground, armsNow);
                 return;
             }
             _scale = ScaleNow(baseNow);
@@ -606,10 +687,13 @@ namespace Zetta3D.Runtime
                 if (k == 1) Array.Copy(_baseBefore, _baseStepBefore, _count * 3);
                 Array.Copy(k == 1 ? _solidsBefore : _solidsStep, _solidsStepBefore, _solidCount * 16);
                 for (var i = 0; i < _solidCount * 16; i++) _solidsStep[i] = (float)(_solidsBefore[i] + (solids[i] - (double)_solidsBefore[i]) * t);
+                if (armsNow != null)
+                    for (var i = 0; i < _armsStep.Length; i++) _armsStep[i] = (float)(_armsBefore[i] + (armsNow[i] - (double)_armsBefore[i]) * t);
                 Substep(h, _baseStepBefore, _baseNow, _solidsStepBefore, _solidsStep, ground);
             }
             Array.Copy(baseNow, _baseBefore, _count * 3);
             Array.Copy(solids, _solidsBefore, _solidCount * 16);
+            if (armsNow != null) Array.Copy(armsNow, _armsBefore, _armsBefore.Length);
             TurnAll(baseNow);
         }
 

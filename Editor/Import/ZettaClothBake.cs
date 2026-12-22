@@ -326,6 +326,7 @@ namespace Zetta3D.Editor
                         anchor = rig.Anchor,
                         freedom = HandleFreedom(rig, item.PointFreedom) ?? Array.Empty<float>(),
                         spacing = rig.Spacing,
+                        depth = rig.Depth,
                         madeOutside = made,
                         solids = solids,
                     });

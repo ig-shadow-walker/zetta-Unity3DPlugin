@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Hands stay out of garment cloth.** A hand resting on or swinging past a robe, a skirt or a coat no longer sinks
+  into it: the cloth stays between the arm and the body, down to each finger, as it now does on zetta3d.ai. Sleeves,
+  and a closed cloak worn over the arms, move as before. Characters already set up get this without being imported
+  again.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added

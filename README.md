@@ -173,7 +173,7 @@ A character dressed in zetta3d.ai's **Garment Physics** tab comes into Unity wit
 does in the web preview: each cloth garment (a cape, a skirt, a coat) runs on zetta3d.ai's own cloth, from the
 **Zetta Garment Cloth** component on the character — its fabric, the points held to the body as you painted them
 with the cloth brush, and the body's own shape to stay out of — so a knee lifting through a robe pushes the robe
-ahead of it rather than passing through. Garments set to follow the body or to stay rigid need nothing extra; they
+ahead of it rather than passing through, and a hand resting on a skirt stays on top of it. Garments set to follow the body or to stay rigid need nothing extra; they
 arrive rigged.
 
 - **From My Generations**, it happens by itself: the outfit's settings are saved beside the model as

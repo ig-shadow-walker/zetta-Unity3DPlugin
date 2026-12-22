@@ -39,6 +39,9 @@ namespace Zetta3D.Runtime
             public Quaternion[] BoneTurn;
             public Transform[] SolidBones;
             public float[] Solids;
+            /// <summary>The body's arms, where this cloth is kept on the body's side of them, and their probes now; null where it is not.</summary>
+            public ClothArms Arms;
+            public float[] ArmsNow;
             public float[] Base;
             public Quaternion[] Carried;
             public float Scale = 1f;
@@ -50,6 +53,9 @@ namespace Zetta3D.Runtime
         readonly List<Running> _running = new List<Running>();
         bool _built;
         bool _fresh;
+        /// <summary>Every bone of the character, parents before children, and where each is now (for <see cref="ClothArms"/>).</summary>
+        Transform[] _nodes = System.Array.Empty<Transform>();
+        float[] _places = System.Array.Empty<float>();
 
         /// <summary>How many garment parts are running.</summary>
         public int RunningParts => _running.Count;
@@ -91,6 +97,8 @@ namespace Zetta3D.Runtime
         {
             _built = true;
             if (data == null) return;
+            var index = Nodes(out var names, out var parents);
+            ReadPlaces();
             foreach (var part in data.parts)
             {
                 if (part == null || part.count < 3 || part.drawn == null) continue;
@@ -144,7 +152,8 @@ namespace Zetta3D.Runtime
                 run.Used = new List<int>(used).ToArray();
                 Carry(run);
                 var unit = run.Scale;
-                run.Sim = new ClothXpbd(rig, feel, solids, unit, part.freedom != null && part.freedom.Length == rig.Count ? part.freedom : null);
+                var arms = ArmsFor(run, index, names, parents);
+                run.Sim = new ClothXpbd(rig, feel, solids, unit, part.freedom != null && part.freedom.Length == rig.Count ? part.freedom : null, arms);
                 if (part.madeOutside != null && kept.Count == part.solids.Count && part.madeOutside.Length == part.solids.Count * rig.Count)
                     run.Sim.SetMadeOutside(part.madeOutside);
 
@@ -186,12 +195,79 @@ namespace Zetta3D.Runtime
             var dt = Time.deltaTime;
             foreach (var run in _running)
             {
+                if (run.Arms == null) continue;
+                ReadPlaces();
+                break;
+            }
+            var metre = Metre();
+            foreach (var run in _running)
+            {
                 Carry(run);
-                if (_fresh) run.Sim.Reset(run.Base, run.Solids, ground);
-                else run.Sim.Advance(dt, run.Base, run.Solids, ground);
+                run.Arms?.Read(_places, metre, run.ArmsNow);
+                if (_fresh) run.Sim.Reset(run.Base, run.Solids, ground, run.ArmsNow);
+                else run.Sim.Advance(dt, run.Base, run.Solids, ground, run.ArmsNow);
                 Draw(run);
             }
             _fresh = false;
+        }
+
+        /// <summary>The character's bones: every transform a mesh of it is skinned to, in the hierarchy's order, and each one's number.</summary>
+        Dictionary<Transform, int> Nodes(out string[] names, out int[] parents)
+        {
+            var bones = new HashSet<Transform>();
+            foreach (var skinned in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                foreach (var bone in skinned.bones)
+                    if (bone != null) bones.Add(bone);
+            var nodes = new List<Transform>();
+            foreach (var node in GetComponentsInChildren<Transform>(true))
+                if (bones.Contains(node)) nodes.Add(node);
+            _nodes = nodes.ToArray();
+            _places = new float[_nodes.Length * 3];
+            var index = new Dictionary<Transform, int>();
+            for (var b = 0; b < _nodes.Length; b++) index[_nodes[b]] = b;
+            names = new string[_nodes.Length];
+            parents = new int[_nodes.Length];
+            for (var b = 0; b < _nodes.Length; b++)
+            {
+                names[b] = _nodes[b].name;
+                parents[b] = _nodes[b].parent != null && index.TryGetValue(_nodes[b].parent, out var parent) ? parent : -1;
+            }
+            return index;
+        }
+
+        void ReadPlaces()
+        {
+            for (var b = 0; b < _nodes.Length; b++)
+            {
+                if (_nodes[b] == null) continue;
+                var p = _nodes[b].position;
+                _places[b * 3] = p.x;
+                _places[b * 3 + 1] = p.y;
+                _places[b * 3 + 2] = p.z;
+            }
+        }
+
+        /// <summary>The arms a garment is kept under, by where the bones were as it was made; null for a body with none, or a garment worn over them.</summary>
+        ClothUnderArms ArmsFor(Running run, Dictionary<Transform, int> index, string[] names, int[] parents)
+        {
+            var boneOf = new int[run.Bones.Length];
+            for (var b = 0; b < boneOf.Length; b++) boneOf[b] = run.Bones[b] != null && index.TryGetValue(run.Bones[b], out var at) ? at : -1;
+            var arms = ClothArms.Find(names, parents, boneOf, _places, Metre());
+            if (arms == null) return null;
+            var under = arms.Under(run.Rig, boneOf, bone =>
+            {
+                var b = System.Array.IndexOf(boneOf, bone);
+                if (b < 0) return null;
+                var place = run.Bindposes[b].inverse.GetColumn(3);
+                return new double[] { place.x, place.y, place.z };
+            });
+            if (under == null) return null;
+            run.Arms = arms;
+            run.ArmsNow = new float[arms.Count * ClothArms.Probe];
+            var solids = new byte[run.SolidBones.Length];
+            for (var c = 0; c < solids.Length; c++)
+                solids[c] = index.TryGetValue(run.SolidBones[c], out var bone) && arms.IsLowerArm(bone) ? (byte)1 : (byte)0;
+            return new ClothUnderArms { Under = under, Solids = solids, Count = arms.Count };
         }
 
         /// <summary>Where the body's bones carry every handle now, and where the solids are.</summary>

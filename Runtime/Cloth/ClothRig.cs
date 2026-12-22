@@ -45,6 +45,8 @@ namespace Zetta3D.Runtime
         public float[] Along;
         /// <summary>That held handle, or -1.</summary>
         public int[] Anchor;
+        /// <summary>How far each handle's own points reach off its patch, on either face: pleats, a lining. Null in a cloth set up before it was kept.</summary>
+        public float[] Depth;
         /// <summary>For each drawn point: the handle whose patch it is in.</summary>
         public int[] Own;
         /// <summary>For each drawn point: its <see cref="Near"/> handles and each one's share.</summary>
@@ -424,6 +426,17 @@ namespace Zetta3D.Runtime
                 if (through <= Sheet * across) sheet[n] = 1;
             }
 
+            var depth = new float[count];
+            for (var i = 0; i < total; i++)
+            {
+                var n = own[i];
+                if (flat[n] == 0) continue;
+                var reachOff = Math.Abs(
+                    ((double)points[i * 3] - rest[n * 3]) * normals[n * 3] + ((double)points[i * 3 + 1] - rest[n * 3 + 1]) * normals[n * 3 + 1] + ((double)points[i * 3 + 2] - rest[n * 3 + 2]) * normals[n * 3 + 2]);
+                if (reachOff > depth[n]) depth[n] = (float)reachOff;
+            }
+            for (var n = 0; n < count; n++) depth[n] = (float)Math.Min(depth[n], DepthMost * apart);
+
             /* EACH POINT'S HANDLES: the NEAR nearest to where the point is on the sheet, each with less of a say the further it is. */
             Grid();
             var near = new int[total * Near];
@@ -616,6 +629,7 @@ namespace Zetta3D.Runtime
                 Edges = edges,
                 Along = along,
                 Anchor = anchor,
+                Depth = depth,
                 Own = own,
                 NearHandles = near,
                 Weights = weights,

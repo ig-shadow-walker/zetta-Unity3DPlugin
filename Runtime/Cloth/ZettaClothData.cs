@@ -47,6 +47,8 @@ namespace Zetta3D.Runtime
             /// <summary>Each handle's painted freedom (0–1), or empty when none was painted.</summary>
             public float[] freedom;
             public float spacing;
+            /// <summary>How far each handle's own points reach off its patch; empty in a cloth set up before it was kept.</summary>
+            public float[] depth;
 
             /// <summary>
             /// How far outside each solid each handle was made (solid by solid, a handle each, the solid's own units): a
@@ -70,6 +72,7 @@ namespace Zetta3D.Runtime
                 Along = Array.ConvertAll(along, a => a >= Unreached ? float.PositiveInfinity : a),
                 Anchor = anchor,
                 Spacing = spacing,
+                Depth = depth,
             };
         }
     }

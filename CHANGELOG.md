@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.1] - 2026-12-22
 
 ### Fixed
 - **Hands stay out of garment cloth.** A hand resting on or swinging past a robe, a skirt or a coat no longer sinks

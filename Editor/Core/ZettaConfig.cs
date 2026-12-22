@@ -8,7 +8,7 @@ namespace Zetta3D.Editor
     /// </summary>
     public static class ZettaConfig
     {
-        public const string Version = "1.1.0";
+        public const string Version = "1.1.1";
         public const string ClientName = "unity";
 
         public const string ProductionApi = "https://api.zetta3d.ai/api";

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0] - 2026-12-28
 
 ### Added
 - **Garment cloth keeps to the body's real skin.** Less skin shows through a robe, a skirt or a coat where a knee, an

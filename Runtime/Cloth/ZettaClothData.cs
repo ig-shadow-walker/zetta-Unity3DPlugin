@@ -11,6 +11,12 @@ namespace Zetta3D.Runtime
     /// </summary>
     public sealed class ZettaClothData : ScriptableObject
     {
+        /// <summary>
+        /// What this one was made with; <see cref="Latest"/> is now. 0: before the cloth met the body's real skin (1.2.0). An
+        /// older one still runs, without what it lacks; the Editor brings it up to date (ZettaClothUpgrade).
+        /// </summary>
+        public const int Latest = 1;
+        [HideInInspector] public int version;
         /// <summary>Metres in one of the model's units (the config's metersPerUnit).</summary>
         public double metersPerUnit = 1;
         /// <summary>Metres per second squared.</summary>
@@ -59,6 +65,10 @@ namespace Zetta3D.Runtime
             /// <summary>The solids this garment stays out of, smallest first (each one's bone as a path from the model's root).</summary>
             public List<ClothSolid> solids = new List<ClothSolid>();
 
+            /// <summary>The cloths of this outfit it is worn over (their places in <see cref="parts"/>): they move first.</summary>
+            public int[] over;
+            [HideInInspector] public Contact contact = new Contact();
+
             public const float Unreached = 1e30f;
 
             public ClothRig Rig() => new ClothRig
@@ -74,6 +84,17 @@ namespace Zetta3D.Runtime
                 Spacing = spacing,
                 Depth = depth,
             };
+        }
+
+        /// <summary>The body's real skin round a garment, and what lies over it: see <see cref="ClothContactData"/>, packed here once for each amount of detail.</summary>
+        [Serializable]
+        public sealed class Contact
+        {
+            /// <summary>The bones that carry it (paths from the model's root), and what takes the garment's space, as bound, to each one's own.</summary>
+            public string[] bones = Array.Empty<string>();
+            public Matrix4x4[] poses = Array.Empty<Matrix4x4>();
+            public byte[] full = Array.Empty<byte>();
+            public byte[] light = Array.Empty<byte>();
         }
     }
 }

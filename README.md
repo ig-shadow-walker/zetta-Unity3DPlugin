@@ -187,6 +187,22 @@ It runs in Play mode, after the character's animation each frame; in the editor 
 Turn the component off and the garment is drawn as a plain skinned mesh again. A `<name>.unity-cloth.json` on its
 own (zetta3d.ai's older download for Unity) still sets up Unity's own **Cloth** component with capsule colliders.
 
+**Skin Contact**, on the component, is how closely the cloth keeps to the body's real skin, to keep knees and elbows
+from coming through it and belts on top of it:
+
+| Skin Contact | What it does | A long robe, each frame* |
+| --- | --- | --- |
+| **Automatic** | Full, and Light on phones and tablets. What every character starts with. | |
+| **Full** | Every point of the garment is kept out of the skin, every frame. | about 4.5 ms |
+| **Light** | The same with fewer points, looked at every other frame. | about 3.7 ms |
+| **Off** | Only the body's rounded shape. The fastest; skin can show where a joint bends. | under 2 ms |
+
+\* On an Apple M4 Pro in an IL2CPP build. The Editor takes about two and a half times as long. With a crowd on screen,
+use Light or Off for the ones further away; a script can change `skinContact` while the game plays.
+
+Characters set up with an earlier version of the plugin are brought up to date when you open the project, as long as
+the model and its `<name>.outfit.json` are still beside the `<name>.cloth.asset`.
+
 ## 3D Pipelines
 
 The **Pipelines** tab — chain the Studio's tools into a reusable recipe on a node canvas: the same

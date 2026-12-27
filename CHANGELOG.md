@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Garment cloth keeps to the body's real skin.** Less skin shows through a robe, a skirt or a coat where a knee, an
+  elbow or a thigh bends, and belts, pouches and capes stay on top of the cloth beneath them far better, as in the
+  preview on zetta3d.ai. It happens by itself on every character you import.
+- **Skin Contact, a choice on the Zetta Garment Cloth component.** **Automatic** (Full, and Light on phones and
+  tablets), **Full**, **Light** or **Off**. Full and Light take more time each frame: for a long robe on a recent Mac,
+  about 4.5 ms in an IL2CPP build with Full, 3.7 ms with Light and under 2 ms with Off, which moves the cloth exactly
+  as before. You can change it while the game plays, from a script too (`skinContact`).
+
+### Changed
+- **Characters set up before are brought up to date by themselves** when you open the project: what the cloth needs is
+  added to their `<name>.cloth.asset` (2 to 3 MB each), and your scenes, prefabs and fabric values stay as they are.
+  This needs the model and its `<name>.outfit.json` beside the asset; a character without them runs as it did before,
+  and the Console says so.
+
 ## [1.1.1] - 2026-12-22
 
 ### Fixed

@@ -303,6 +303,14 @@ namespace Zetta3D.Runtime
             return beside >= 6 && over > Over * beside;
         }
 
+        /// <summary>Whether a bone is one an arm begins at.</summary>
+        public bool IsUpperArm(int bone)
+        {
+            foreach (var arm in _arms)
+                if (arm.Upper == bone) return true;
+            return false;
+        }
+
         /// <summary>Whether a bone is part of an arm below the elbow: the solids that probes stand in for.</summary>
         public bool IsLowerArm(int bone)
         {

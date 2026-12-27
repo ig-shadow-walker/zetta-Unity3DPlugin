@@ -15,7 +15,8 @@ namespace Zetta3D.Editor
     /// <see cref="ZettaClothRuntime"/>. A port of the set-up half of the website's <c>lib/outfit/cloth-runtime.ts</c>
     /// (<c>createClothRuntime</c>): the body's solids (a hull per bone, a capsule only where a bone has none, small first),
     /// each cloth garment's handles (<see cref="ClothRig"/>), how far inside each solid each handle was made, and the
-    /// garment's mesh skinned to its handles. Saved beside the model as <c>&lt;name&gt;.cloth.asset</c>.
+    /// garment's mesh skinned to its handles; and the body's real skin round each garment
+    /// (<see cref="ZettaClothContact"/>). Saved beside the model as <c>&lt;name&gt;.cloth.asset</c>.
     ///
     /// It works on the model as Unity imported it. glTFast keeps a primitive's vertex order (so <c>pinnedVertices</c> and the
     /// painted freedom count the same points) and mirrors X: a point of the config (x, y, z) in a bone's own space is
@@ -36,12 +37,14 @@ namespace Zetta3D.Editor
 
         sealed class Worn
         {
-            public SkinnedMeshRenderer Renderer;
-            public Mesh Mesh;
-            public float[] Points;
-            public int[] Bones;
-            public float[] Shares;
+            public ZettaClothContact.WornMesh Read;
+            public SkinnedMeshRenderer Renderer => Read.Renderer;
+            public Mesh Mesh => Read.Mesh;
+            public float[] Points => Read.Points;
+            public int[] Bones => Read.Bones;
+            public float[] Shares => Read.Shares;
             public float Unit;
+            public int[] Limbs;
             public ClothRig Rig;
             public float[] PointFreedom;
         }
@@ -61,12 +64,71 @@ namespace Zetta3D.Editor
         public static ZettaCloth.Outcome Apply(GameObject root, OutfitConfig config, string modelPath, ZettaCloth.Outcome outcome)
         {
             outcome ??= new ZettaCloth.Outcome();
-            if (root == null || config == null) return outcome;
+            var data = Make(root, config, modelPath, outcome);
+            if (data == null) return outcome;
+
+            /* SAVED beside the model, and run by the component on its root. */
+            var assetPath = AssetPathFor(root, modelPath);
+            Agent.AgentChanges.WillWrite(assetPath);
+            data = Save(data, assetPath);
+
+            Undo.IncrementCurrentGroup();
+            var group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Set Up Garment Cloth");
+            // Unity's own cloth, set up on this model before (and its colliders), would fight this one.
+            foreach (var cloth in root.GetComponentsInChildren<UnityEngine.Cloth>(true).ToList())
+                if (cloth != null) Undo.DestroyObjectImmediate(cloth);
+            foreach (var old in root.GetComponentsInChildren<Transform>(true).Where(t => t != null && t.name.StartsWith(ZettaCloth.ColliderPrefix, StringComparison.Ordinal)).ToList())
+                if (old != null) Undo.DestroyObjectImmediate(old.gameObject);
+            var runtime = root.GetComponent<ZettaClothRuntime>();
+            if (runtime == null) runtime = Undo.AddComponent<ZettaClothRuntime>(root);
+            else Undo.RecordObject(runtime, "Set Up Garment Cloth");
+            runtime.data = data;
+            EditorUtility.SetDirty(runtime);
+            Undo.CollapseUndoOperations(group);
+            return outcome;
+        }
+
+        /// <summary>
+        /// Saves a cloth at <paramref name="path"/>. Over one that is there it is written INTO it: every other copy of the
+        /// character, in this scene or another, uses that same asset, and would be left with none.
+        /// </summary>
+        static ZettaClothData Save(ZettaClothData data, string path)
+        {
+            var drawn = data.parts.Select(part => part.drawn).ToList();
+            var there = AssetDatabase.LoadAssetAtPath<ZettaClothData>(path);
+            if (there == null)
+            {
+                if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(path) != null) AssetDatabase.DeleteAsset(path);
+                AssetDatabase.CreateAsset(data, path);
+                there = data;
+            }
+            else
+            {
+                foreach (var old in AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToList()) UnityEngine.Object.DestroyImmediate(old, true);
+                var name = there.name;
+                EditorUtility.CopySerialized(data, there);
+                there.name = name;
+                UnityEngine.Object.DestroyImmediate(data);
+            }
+            foreach (var mesh in drawn) AssetDatabase.AddObjectToAsset(mesh, there);
+            EditorUtility.SetDirty(there);
+            AssetDatabase.SaveAssets();
+            return there;
+        }
+
+        /// <summary>
+        /// The cloth of <paramref name="config"/> for the model <paramref name="root"/>, not saved: nothing in the scene or the
+        /// project is changed. Null, with a note why, when there is none to make.
+        /// </summary>
+        internal static ZettaClothData Make(GameObject root, OutfitConfig config, string modelPath, ZettaCloth.Outcome outcome)
+        {
+            if (root == null || config == null) return null;
             var clothGarments = (config.Garments ?? new List<OutfitConfig.Garment>()).Where(g => g.Attach == "cloth").ToList();
             if (clothGarments.Count == 0)
             {
                 outcome.Notes.Add("This outfit has no cloth garments — they follow the body as they are.");
-                return outcome;
+                return null;
             }
 
             var rootScale = Mathf.Abs(root.transform.lossyScale.x) > 1e-12f ? Mathf.Abs(root.transform.lossyScale.x) : 1f;
@@ -157,37 +219,16 @@ namespace Zetta3D.Editor
                 {
                     var mesh = renderer.sharedMesh;
                     if (mesh == null || mesh.vertexCount < 3 || renderer.bones == null || renderer.bones.Length == 0) continue;
-                    var vertices = mesh.vertices;
-                    var weights = mesh.boneWeights;
-                    if (weights == null || weights.Length != vertices.Length)
+                    var read = ZettaClothContact.Read(renderer);
+                    if (read == null)
                     {
                         if (isCloth) outcome.Notes.Add($"{garment.Name}: \"{renderer.name}\" has no skin weights, so it was left as it is.");
                         continue;
                     }
-                    var total = vertices.Length;
-                    var points = new float[total * 3];
-                    var bones = new int[total * 4];
-                    var shares = new float[total * 4];
-                    for (var i = 0; i < total; i++)
-                    {
-                        points[i * 3] = vertices[i].x;
-                        points[i * 3 + 1] = vertices[i].y;
-                        points[i * 3 + 2] = vertices[i].z;
-                        var w = weights[i];
-                        var index = new[] { w.boneIndex0, w.boneIndex1, w.boneIndex2, w.boneIndex3 };
-                        var share = new[] { w.weight0, w.weight1, w.weight2, w.weight3 };
-                        double sum = 0;
-                        for (var k = 0; k < 4; k++)
-                        {
-                            var s = Math.Max(0f, share[k]);
-                            bones[i * 4 + k] = s > 0 ? index[k] : 0;
-                            shares[i * 4 + k] = s;
-                            sum += s;
-                        }
-                        if (sum > 0)
-                            for (var k = 0; k < 4; k++) shares[i * 4 + k] = (float)(shares[i * 4 + k] / sum);
-                        else shares[i * 4] = 1;
-                    }
+                    var total = mesh.vertexCount;
+                    var points = read.Points;
+                    var bones = read.Bones;
+                    var shares = read.Shares;
 
                     // Scene units in one of the garment's own: what its bones scale it by.
                     var lead = 0;
@@ -196,7 +237,7 @@ namespace Zetta3D.Editor
                     var unit = ScaleOf(SkinOf(renderer, bones[lead]));
                     if (!(unit > 1e-12f)) unit = 1f;
 
-                    var item = new Worn { Renderer = renderer, Mesh = mesh, Points = points, Bones = bones, Shares = shares, Unit = unit };
+                    var item = new Worn { Read = read, Unit = unit };
                     if (isCloth)
                     {
                         var pinned = new byte[total];
@@ -222,7 +263,8 @@ namespace Zetta3D.Editor
                             for (var i = 0; i < total; i++) pinned[i] = HeldPoint(freedom[i], pinned[i] == 1) ? (byte)1 : (byte)0;
                         var skeleton = renderer.bones;
                         var trunk = skeleton.Select(b => OfTrunk(b) ? (byte)1 : (byte)0).ToArray();
-                        var rig = ClothRig.Build(points, bones, shares, pinned, Spacing * metre / unit, HandlesMost, trunk, CarriersOf(skeleton, trunk));
+                        item.Limbs = CarriersOf(skeleton, trunk);
+                        var rig = ClothRig.Build(points, bones, shares, pinned, Spacing * metre / unit, HandlesMost, trunk, item.Limbs);
                         var anyFree = rig.Held.Any(h => h == 0);
                         if (rig.Count >= 3 && anyFree)
                         {
@@ -239,11 +281,19 @@ namespace Zetta3D.Editor
             /* THE CLOTHS. */
             var data = ScriptableObject.CreateInstance<ZettaClothData>();
             data.name = root.name + " cloth";
+            data.version = ZettaClothData.Latest;
             data.metersPerUnit = metersPerUnit;
             data.g = config.Physics?.Gravity ?? 9.81f;
             data.hasGround = config.Physics?.Ground != null;
             data.ground = config.Physics?.Ground ?? 0f;
-            var drawnMeshes = new List<Mesh>();
+            // Each cloth's number, before any is made: one may be worn over a later one.
+            var number = 0;
+            foreach (var garment in clothGarments)
+                if (worn.TryGetValue(garment.Mesh ?? garment.Name, out var items))
+                    foreach (var item in items)
+                        if (item.Rig != null) item.Read.Cloth = number++;
+            var body = BodyOf(root, config);
+            var skeletonNow = new ClothBones(root.transform);
             foreach (var garment in clothGarments)
             {
                 var fabric = garment.Cloth ?? new OutfitConfig.Fabric();
@@ -302,7 +352,10 @@ namespace Zetta3D.Editor
                     for (var n = 0; n < rig.Count; n++) handlePoses[n] = Matrix4x4.Translate(new Vector3(-rig.Rest[n * 3], -rig.Rest[n * 3 + 1], -rig.Rest[n * 3 + 2]));
                     drawn.bindposes = handlePoses;
                     drawn.boneWeights = weights;
-                    drawnMeshes.Add(drawn);
+
+                    /* THE SKIN IT LIES ON, AND WHAT LIES ON IT. */
+                    var beneath = (garment.Over ?? new List<string>()).Where(worn.ContainsKey).SelectMany(name => worn[name]).Select(other => other.Read).Where(other => other != item.Read).ToList();
+                    var contact = ZettaClothContact.Make(root.transform, rig, item.Read, body, beneath, item.Limbs, skeletonNow, metre, item.Unit);
 
                     data.parts.Add(new ZettaClothData.Part
                     {
@@ -329,44 +382,35 @@ namespace Zetta3D.Editor
                         depth = rig.Depth,
                         madeOutside = made,
                         solids = solids,
+                        over = beneath.Where(other => other.Cloth >= 0).Select(other => other.Cloth).Distinct().ToArray(),
+                        contact = contact,
                     });
                 }
             }
             if (data.parts.Count == 0)
             {
                 UnityEngine.Object.DestroyImmediate(data);
-                foreach (var mesh in drawnMeshes) UnityEngine.Object.DestroyImmediate(mesh);
                 outcome.Notes.Add("None of the outfit's cloth garments was found in the model with free cloth on it.");
-                return outcome;
+                return null;
             }
-
-            /* SAVED beside the model, and run by the component on its root. */
-            var assetPath = AssetPathFor(root, modelPath);
-            if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(assetPath) != null) AssetDatabase.DeleteAsset(assetPath);
-            Agent.AgentChanges.WillWrite(assetPath);
-            AssetDatabase.CreateAsset(data, assetPath);
-            foreach (var mesh in drawnMeshes) AssetDatabase.AddObjectToAsset(mesh, data);
-            EditorUtility.SetDirty(data);
-            AssetDatabase.SaveAssets();
-
-            Undo.IncrementCurrentGroup();
-            var group = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Set Up Garment Cloth");
-            // Unity's own cloth, set up on this model before (and its colliders), would fight this one.
-            foreach (var cloth in root.GetComponentsInChildren<UnityEngine.Cloth>(true).ToList())
-                if (cloth != null) Undo.DestroyObjectImmediate(cloth);
-            foreach (var old in root.GetComponentsInChildren<Transform>(true).Where(t => t != null && t.name.StartsWith(ZettaCloth.ColliderPrefix, StringComparison.Ordinal)).ToList())
-                if (old != null) Undo.DestroyObjectImmediate(old.gameObject);
-            var runtime = root.GetComponent<ZettaClothRuntime>();
-            if (runtime == null) runtime = Undo.AddComponent<ZettaClothRuntime>(root);
-            else Undo.RecordObject(runtime, "Set Up Garment Cloth");
-            runtime.data = data;
-            EditorUtility.SetDirty(runtime);
-            Undo.CollapseUndoOperations(group);
-
             outcome.Parts = data.parts.Count;
             outcome.Colliders = found.Count;
-            return outcome;
+            return data;
+        }
+
+        /// <summary>The body's meshes: those the outfit names, or where it names none that are there every skinned mesh that is no garment's.</summary>
+        static List<ZettaClothContact.WornMesh> BodyOf(GameObject root, OutfitConfig config)
+        {
+            var garments = new HashSet<SkinnedMeshRenderer>();
+            foreach (var name in config.Garments.SelectMany(g => (g.Parts ?? new List<OutfitConfig.GarmentPart>()).Select(p => p.Mesh).Append(g.Mesh)))
+            {
+                var node = ZettaCloth.FindByName(root.transform, name);
+                if (node != null) garments.UnionWith(node.GetComponentsInChildren<SkinnedMeshRenderer>(true));
+            }
+            var named = (config.Body?["meshes"] is JArray names ? names.Select(name => ZettaCloth.FindByName(root.transform, (string)name)) : Enumerable.Empty<Transform>())
+                .Where(node => node != null).SelectMany(node => node.GetComponentsInChildren<SkinnedMeshRenderer>(true)).Where(r => !garments.Contains(r)).Distinct().ToList();
+            if (named.Count == 0) named = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => !garments.Contains(r)).ToList();
+            return named.Select(ZettaClothContact.Read).Where(mesh => mesh != null).ToList();
         }
 
         /// <summary>

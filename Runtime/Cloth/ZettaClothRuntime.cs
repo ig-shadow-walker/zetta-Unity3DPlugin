@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Zetta3D.Runtime
 {
@@ -14,9 +16,15 @@ namespace Zetta3D.Runtime
     /// robe's front behind the thigh. This cloth keeps the garment out of the body's own shape (a hull per bone, 64 sides)
     /// and out by the side it came in by — as the preview does.
     ///
+    /// THE BODY'S REAL SKIN (Aryan, 2026-12-27: "so then we prevent poking at any level"): the hulls are rounder than the body
+    /// where a joint bends, and a mesh cannot be skinned to handles 3.6 cm apart without some of it cutting through a knee. So
+    /// the cloth also stays on the outside of the skin itself, as it is bent now, and under what lies over it
+    /// (<see cref="ClothSkin"/>), and the garment is drawn point by point, each one looked at (<see cref="ClothDraw"/>,
+    /// <see cref="ClothCover"/>). How much of that is done is <see cref="skinContact"/>.
+    ///
     /// Each frame, after the animation (<see cref="LateUpdate"/>): where the bones carry each of the garment's handles, one
-    /// step of the solver, and each handle's place and turn written to a bone the garment's copy is skinned to. The
-    /// garment's own renderer is hidden while this runs; turn the component off and it is back as it was.
+    /// step of the solver, and the garment's copy drawn where the handles are. The garment's own renderer is hidden while
+    /// this runs; turn the component off and it is back as it was.
     /// </summary>
     [DefaultExecutionOrder(10000)]
     [DisallowMultipleComponent]
@@ -25,6 +33,22 @@ namespace Zetta3D.Runtime
     {
         [Tooltip("The cloth made from the outfit by Set Up Garment Cloth.")]
         public ZettaClothData data;
+
+        /// <summary>How closely the cloth keeps to the body's real skin, besides its solids.</summary>
+        public enum SkinContact
+        {
+            /// <summary>Full, and Light on a phone or a tablet.</summary>
+            Automatic,
+            Full,
+            Light,
+            Off,
+        }
+
+        [Tooltip("How closely the cloth keeps to the body's real skin, to keep knees and elbows from coming through it. Automatic: Full, and Light on phones and tablets. Off is the fastest, and skin can show where a joint bends.")]
+        public SkinContact skinContact = SkinContact.Automatic;
+
+        /// <summary>What <see cref="skinContact"/> comes to on this device: Full, Light or Off.</summary>
+        public SkinContact SkinInUse => skinContact != SkinContact.Automatic ? skinContact : Application.isMobilePlatform ? SkinContact.Light : SkinContact.Full;
 
         sealed class Running
         {
@@ -46,16 +70,33 @@ namespace Zetta3D.Runtime
             public Quaternion[] Carried;
             public float Scale = 1f;
             public Transform Holder;
+            public Renderer Drawn;
+
+            /// <summary>What its handles are tied to: what lies over it first, the skin last. Empty without skin contact.</summary>
+            public readonly List<ClothTies> Ties = new List<ClothTies>();
+            /// <summary>The bones that carry that skin, and the matrix each carries it by now.</summary>
+            public Transform[] SkinBones;
+            public Matrix4x4[] SkinPoses;
+            public float[] SkinNow;
+
+            /// <summary>The garment drawn point by point, and the last pass over those points. Null: it is skinned to its handles.</summary>
+            public ClothDraw Points;
+            public ClothCover Cover;
+            public float[] HandlesNow;
+            public Mesh Mesh;
+            public Vector3[] Vertices, Normals;
+            public bool HasTangents;
+
+            /// <summary>The handles as bones, for a garment that is skinned to them.</summary>
             public Transform[] Handles;
-            public SkinnedMeshRenderer Drawn;
         }
 
         readonly List<Running> _running = new List<Running>();
         bool _built;
         bool _fresh;
-        /// <summary>Every bone of the character, parents before children, and where each is now (for <see cref="ClothArms"/>).</summary>
-        Transform[] _nodes = System.Array.Empty<Transform>();
-        float[] _places = System.Array.Empty<float>();
+        /// <summary>The <see cref="skinContact"/> the running cloth was made with.</summary>
+        SkinContact _made;
+        ClothBones _bones;
 
         /// <summary>How many garment parts are running.</summary>
         public int RunningParts => _running.Count;
@@ -63,29 +104,36 @@ namespace Zetta3D.Runtime
         void OnEnable()
         {
             if (!_built) Build();
-            foreach (var run in _running)
-            {
-                if (run.Source != null) run.Source.enabled = false;
-                if (run.Drawn != null) run.Drawn.enabled = true;
-            }
+            Show(true);
             _fresh = true;
         }
 
-        void OnDisable()
+        void OnDisable() => Show(false);
+
+        void OnDestroy() => Clear();
+
+        void Show(bool cloth)
         {
             foreach (var run in _running)
             {
-                if (run.Source != null) run.Source.enabled = true;
-                if (run.Drawn != null) run.Drawn.enabled = false;
+                if (run.Source != null) run.Source.enabled = !cloth;
+                if (run.Drawn != null) run.Drawn.enabled = cloth;
             }
         }
 
-        void OnDestroy()
+        void Clear()
         {
             foreach (var run in _running)
             {
                 if (run.Source != null) run.Source.enabled = true;
-                if (run.Holder != null) Destroy(run.Holder.gameObject);
+                if (run.Holder != null)
+                {
+                    // Gone at the end of the frame; out of the character now, so it is not read as part of it.
+                    run.Holder.gameObject.SetActive(false);
+                    run.Holder.SetParent(null, false);
+                    Destroy(run.Holder.gameObject);
+                }
+                if (run.Mesh != null) Destroy(run.Mesh);
             }
             _running.Clear();
         }
@@ -96,11 +144,14 @@ namespace Zetta3D.Runtime
         void Build()
         {
             _built = true;
+            _made = SkinInUse;
             if (data == null) return;
-            var index = Nodes(out var names, out var parents);
-            ReadPlaces();
-            foreach (var part in data.parts)
+            _bones = new ClothBones(transform);
+            // The ones worn underneath first: a garment over another meets it where it was just drawn.
+            var drawnAt = new Dictionary<int, ClothDrawn>();
+            foreach (var number in Order(data.parts))
             {
+                var part = data.parts[number];
                 if (part == null || part.count < 3 || part.drawn == null) continue;
                 var source = Find(part.mesh) is Transform at ? at.GetComponent<SkinnedMeshRenderer>() : null;
                 if (source == null || source.bones == null || source.bones.Length == 0)
@@ -152,131 +203,207 @@ namespace Zetta3D.Runtime
                 run.Used = new List<int>(used).ToArray();
                 Carry(run);
                 var unit = run.Scale;
-                var arms = ArmsFor(run, index, names, parents);
-                run.Sim = new ClothXpbd(rig, feel, solids, unit, part.freedom != null && part.freedom.Length == rig.Count ? part.freedom : null, arms);
+                var arms = ArmsFor(run);
+                var surfaces = _made != SkinContact.Off ? SkinFor(run, drawnAt) : null;
+                run.Sim = new ClothXpbd(rig, feel, solids, unit, part.freedom != null && part.freedom.Length == rig.Count ? part.freedom : null, arms, surfaces);
                 if (part.madeOutside != null && kept.Count == part.solids.Count && part.madeOutside.Length == part.solids.Count * rig.Count)
                     run.Sim.SetMadeOutside(part.madeOutside);
 
-                // The handles, and the garment's copy skinned to them.
-                var holder = new GameObject($"{source.name} (Zetta cloth)");
+                var holder = new GameObject($"{source.name} (Zetta cloth)") { layer = source.gameObject.layer };
                 holder.transform.SetParent(transform, false);
                 run.Holder = holder.transform;
-                run.Handles = new Transform[rig.Count];
-                for (var n = 0; n < rig.Count; n++)
-                {
-                    var handle = new GameObject($"handle {n}").transform;
-                    handle.SetParent(run.Holder, false);
-                    run.Handles[n] = handle;
-                }
-                var drawn = holder.AddComponent<SkinnedMeshRenderer>();
-                drawn.sharedMesh = part.drawn;
-                drawn.bones = run.Handles;
-                drawn.rootBone = run.Holder;
+                if (surfaces != null && DrawByPoints(run, Metre() / unit)) drawnAt[number] = run.Points.Scene;
+                else DrawByHandles(run);
+                var drawn = run.Drawn;
                 drawn.sharedMaterials = source.sharedMaterials;
                 drawn.shadowCastingMode = source.shadowCastingMode;
                 drawn.receiveShadows = source.receiveShadows;
                 drawn.lightProbeUsage = source.lightProbeUsage;
                 drawn.reflectionProbeUsage = source.reflectionProbeUsage;
                 drawn.renderingLayerMask = source.renderingLayerMask;
-                drawn.quality = SkinQuality.Bone4;
-                drawn.updateWhenOffscreen = true;
-                holder.layer = source.gameObject.layer;
-                run.Drawn = drawn;
                 _running.Add(run);
             }
             if (_running.Count == 0 && data.parts.Count > 0)
                 Debug.LogWarning($"[Zetta 3D] {name}: no garment cloth could be started — set it up again (GameObject › Zetta 3D › Set Up Garment Cloth).", this);
         }
 
+        /// <summary>The cloths' numbers, each after the ones it is worn over.</summary>
+        static List<int> Order(List<ZettaClothData.Part> parts)
+        {
+            var order = new List<int>();
+            var seen = new HashSet<int>();
+            void Add(int number)
+            {
+                if (number < 0 || number >= parts.Count || !seen.Add(number)) return;
+                if (parts[number]?.over != null)
+                    foreach (var under in parts[number].over) Add(under);
+                order.Add(number);
+            }
+            for (var number = 0; number < parts.Count; number++) Add(number);
+            return order;
+        }
+
+        /// <summary>The skin a garment's handles stay on the outside of, as it was worked out when the cloth was set up. Null when it has none.</summary>
+        ClothSurfaces SkinFor(Running run, Dictionary<int, ClothDrawn> drawnAt)
+        {
+            var contact = run.Part.contact;
+            var kept = ClothContactData.Unpack(_made == SkinContact.Light ? contact?.light : contact?.full);
+            if (kept == null || kept.UnderTies.made.Length != run.Rig.Count * ClothTies.Each) return null;
+            ClothDrawn DrawnAt(int number) => drawnAt.TryGetValue(number, out var drawn) ? drawn : null;
+            if (kept.Over != null) run.Ties.Add(new ClothTies(new ClothSkin(kept.Over, DrawnAt), kept.OverTies));
+            run.Ties.Add(new ClothTies(new ClothSkin(kept.Under, DrawnAt), kept.UnderTies));
+            run.SkinBones = Array.ConvertAll(contact.bones, Find);
+            run.SkinPoses = contact.poses;
+            run.SkinNow = new float[contact.bones.Length * 16];
+            // Every solid of an outfit is made from the body's skin.
+            var solids = new byte[run.SolidBones.Length];
+            for (var c = 0; c < solids.Length; c++) solids[c] = 1;
+            return new ClothSurfaces { Ties = run.Ties, Solids = solids };
+        }
+
+        /// <summary>Draws a garment point by point, and looks each point over. False for one that cannot be: a cord, with no triangle in its net.</summary>
+        bool DrawByPoints(Running run, double metre)
+        {
+            var made = run.Part.drawn;
+            if (!made.isReadable) return false;
+            var points = Flat(made.vertices);
+            var normals = made.HasVertexAttribute(VertexAttribute.Normal) ? Flat(made.normals) : null;
+            var rig = run.Rig;
+            // Its handles, the heaviest first: that one is the one it is drawn by.
+            var weights = made.boneWeights;
+            rig.Own = new int[weights.Length];
+            rig.NearHandles = new int[weights.Length * ClothRig.Near];
+            rig.Weights = new float[weights.Length * ClothRig.Near];
+            for (var i = 0; i < weights.Length; i++)
+            {
+                var w = weights[i];
+                var o = i * ClothRig.Near;
+                rig.Own[i] = rig.NearHandles[o] = w.boneIndex0;
+                rig.NearHandles[o + 1] = w.boneIndex1;
+                rig.NearHandles[o + 2] = w.boneIndex2;
+                rig.NearHandles[o + 3] = w.boneIndex3;
+                rig.Weights[o] = w.weight0;
+                rig.Weights[o + 1] = w.weight1;
+                rig.Weights[o + 2] = w.weight2;
+                rig.Weights[o + 3] = w.weight3;
+            }
+            run.Points = ClothDraw.Create(rig, points, normals);
+            if (run.Points == null) return false;
+            run.Cover = new ClothCover(rig, points, made.triangles, run.Ties, metre, run.Sim.Pressed, _made == SkinContact.Light ? ClothCoverLimits.Light : ClothCoverLimits.Full);
+            run.HandlesNow = new float[rig.Count * 16];
+
+            var mesh = Instantiate(made);
+            mesh.name = made.name;
+            mesh.ClearBlendShapes();
+            mesh.boneWeights = null;
+            mesh.bindposes = Array.Empty<Matrix4x4>();
+            mesh.MarkDynamic();
+            run.Mesh = mesh;
+            run.Vertices = new Vector3[mesh.vertexCount];
+            run.Normals = normals != null ? new Vector3[mesh.vertexCount] : null;
+            run.HasTangents = mesh.HasVertexAttribute(VertexAttribute.Tangent);
+            run.Holder.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var drawn = run.Holder.gameObject.AddComponent<MeshRenderer>();
+            drawn.probeAnchor = run.Source.probeAnchor != null ? run.Source.probeAnchor : run.Source.rootBone;
+            // What moves is the mesh, not the object: motion vectors made from the object would be wrong.
+            drawn.motionVectorGenerationMode = MotionVectorGenerationMode.Camera;
+            run.Drawn = drawn;
+            return true;
+        }
+
+        /// <summary>Draws a garment skinned to its handles, each of them a bone.</summary>
+        static void DrawByHandles(Running run)
+        {
+            run.Handles = new Transform[run.Rig.Count];
+            for (var n = 0; n < run.Handles.Length; n++)
+            {
+                run.Handles[n] = new GameObject($"handle {n}").transform;
+                run.Handles[n].SetParent(run.Holder, false);
+            }
+            var drawn = run.Holder.gameObject.AddComponent<SkinnedMeshRenderer>();
+            drawn.sharedMesh = run.Part.drawn;
+            drawn.bones = run.Handles;
+            drawn.rootBone = run.Holder;
+            drawn.quality = SkinQuality.Bone4;
+            drawn.updateWhenOffscreen = true;
+            run.Drawn = drawn;
+        }
+
+        static float[] Flat(Vector3[] list)
+        {
+            var flat = new float[list.Length * 3];
+            for (var i = 0; i < list.Length; i++)
+            {
+                flat[i * 3] = list[i].x;
+                flat[i * 3 + 1] = list[i].y;
+                flat[i * 3 + 2] = list[i].z;
+            }
+            return flat;
+        }
+
         void LateUpdate()
         {
+            // Changed while it runs: a menu of the game's own, or the Inspector.
+            if (_made != SkinInUse)
+            {
+                Clear();
+                Build();
+                Show(true);
+                _fresh = true;
+            }
             if (_running.Count == 0) return;
             var ground = Ground();
             var dt = Time.deltaTime;
             foreach (var run in _running)
             {
                 if (run.Arms == null) continue;
-                ReadPlaces();
+                _bones.Read();
                 break;
             }
             var metre = Metre();
             foreach (var run in _running)
             {
                 Carry(run);
-                run.Arms?.Read(_places, metre, run.ArmsNow);
+                run.Arms?.Read(_bones.Places, metre, run.ArmsNow);
+                foreach (var ties in run.Ties) ties.Skin.Pose(run.SkinNow, _fresh);
                 if (_fresh) run.Sim.Reset(run.Base, run.Solids, ground, run.ArmsNow);
                 else run.Sim.Advance(dt, run.Base, run.Solids, ground, run.ArmsNow);
-                Draw(run);
+                if (_fresh) run.Cover?.Forget();
+                if (run.Points != null) DrawPoints(run, _fresh ? 0 : dt);
+                else DrawHandles(run);
             }
             _fresh = false;
         }
 
-        /// <summary>The character's bones: every transform a mesh of it is skinned to, in the hierarchy's order, and each one's number.</summary>
-        Dictionary<Transform, int> Nodes(out string[] names, out int[] parents)
-        {
-            var bones = new HashSet<Transform>();
-            foreach (var skinned in GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                foreach (var bone in skinned.bones)
-                    if (bone != null) bones.Add(bone);
-            var nodes = new List<Transform>();
-            foreach (var node in GetComponentsInChildren<Transform>(true))
-                if (bones.Contains(node)) nodes.Add(node);
-            _nodes = nodes.ToArray();
-            _places = new float[_nodes.Length * 3];
-            var index = new Dictionary<Transform, int>();
-            for (var b = 0; b < _nodes.Length; b++) index[_nodes[b]] = b;
-            names = new string[_nodes.Length];
-            parents = new int[_nodes.Length];
-            for (var b = 0; b < _nodes.Length; b++)
-            {
-                names[b] = _nodes[b].name;
-                parents[b] = _nodes[b].parent != null && index.TryGetValue(_nodes[b].parent, out var parent) ? parent : -1;
-            }
-            return index;
-        }
-
-        void ReadPlaces()
-        {
-            for (var b = 0; b < _nodes.Length; b++)
-            {
-                if (_nodes[b] == null) continue;
-                var p = _nodes[b].position;
-                _places[b * 3] = p.x;
-                _places[b * 3 + 1] = p.y;
-                _places[b * 3 + 2] = p.z;
-            }
-        }
-
         /// <summary>The arms a garment is kept under, by where the bones were as it was made; null for a body with none, or a garment worn over them.</summary>
-        ClothUnderArms ArmsFor(Running run, Dictionary<Transform, int> index, string[] names, int[] parents)
+        ClothUnderArms ArmsFor(Running run)
         {
-            var boneOf = new int[run.Bones.Length];
-            for (var b = 0; b < boneOf.Length; b++) boneOf[b] = run.Bones[b] != null && index.TryGetValue(run.Bones[b], out var at) ? at : -1;
-            var arms = ClothArms.Find(names, parents, boneOf, _places, Metre());
-            if (arms == null) return null;
-            var under = arms.Under(run.Rig, boneOf, bone =>
-            {
-                var b = System.Array.IndexOf(boneOf, bone);
-                if (b < 0) return null;
-                var place = run.Bindposes[b].inverse.GetColumn(3);
-                return new double[] { place.x, place.y, place.z };
-            });
+            var arms = _bones.Arms(run.Rig, run.Bones, run.Bindposes, Metre(), out var under);
             if (under == null) return null;
             run.Arms = arms;
             run.ArmsNow = new float[arms.Count * ClothArms.Probe];
             var solids = new byte[run.SolidBones.Length];
             for (var c = 0; c < solids.Length; c++)
-                solids[c] = index.TryGetValue(run.SolidBones[c], out var bone) && arms.IsLowerArm(bone) ? (byte)1 : (byte)0;
+            {
+                var bone = _bones.IndexOf(run.SolidBones[c]);
+                solids[c] = bone >= 0 && arms.IsLowerArm(bone) ? (byte)1 : (byte)0;
+            }
             return new ClothUnderArms { Under = under, Solids = solids, Count = arms.Count };
         }
 
-        /// <summary>Where the body's bones carry every handle now, and where the solids are.</summary>
+        /// <summary>Where the body's bones carry every handle now, and where the solids and the skin are.</summary>
         void Carry(Running run)
         {
             for (var c = 0; c < run.SolidBones.Length; c++)
             {
                 var m = run.SolidBones[c].localToWorldMatrix;
                 for (var i = 0; i < 16; i++) run.Solids[c * 16 + i] = m[i];
+            }
+            for (var b = 0; run.SkinBones != null && b < run.SkinBones.Length; b++)
+            {
+                var bone = run.SkinBones[b];
+                var m = bone != null ? bone.localToWorldMatrix * run.SkinPoses[b] : transform.localToWorldMatrix;
+                for (var i = 0; i < 16; i++) run.SkinNow[b * 16 + i] = m[i];
             }
             for (var u = 0; u < run.Used.Length; u++)
             {
@@ -308,7 +435,7 @@ namespace Zetta3D.Runtime
                     qz += way * t.z;
                     qw += way * t.w;
                 }
-                var size = System.Math.Sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+                var size = Math.Sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
                 run.Carried[n] = size > 1e-9 ? new Quaternion((float)(qx / size), (float)(qy / size), (float)(qz / size), (float)(qw / size)) : Quaternion.identity;
                 run.Base[n * 3] = (float)x;
                 run.Base[n * 3 + 1] = (float)y;
@@ -316,8 +443,60 @@ namespace Zetta3D.Runtime
             }
         }
 
+        /// <summary>Puts every point of the garment on the handles, and out of the skin. <paramref name="dt"/>: seconds since the last time.</summary>
+        void DrawPoints(Running run, double dt)
+        {
+            var sim = run.Sim;
+            var rest = run.Rig.Rest;
+            var to = run.HandlesNow;
+            double s = run.Scale;
+            for (var n = 0; n < run.Rig.Count; n++)
+            {
+                // A handle's whole turn: as the bones carry it, then as the cloth has turned from there.
+                double ax = sim.Turn[n * 4], ay = sim.Turn[n * 4 + 1], az = sim.Turn[n * 4 + 2], aw = sim.Turn[n * 4 + 3];
+                var carried = run.Carried[n];
+                double bx = carried.x, by = carried.y, bz = carried.z, bw = carried.w;
+                var x = ax * bw + aw * bx + ay * bz - az * by;
+                var y = ay * bw + aw * by + az * bx - ax * bz;
+                var z = az * bw + aw * bz + ax * by - ay * bx;
+                var w = aw * bw - ax * bx - ay * by - az * bz;
+                var o = n * 16;
+                to[o] = (float)((1 - 2 * (y * y + z * z)) * s);
+                to[o + 1] = (float)(2 * (x * y + w * z) * s);
+                to[o + 2] = (float)(2 * (x * z - w * y) * s);
+                to[o + 4] = (float)(2 * (x * y - w * z) * s);
+                to[o + 5] = (float)((1 - 2 * (x * x + z * z)) * s);
+                to[o + 6] = (float)(2 * (y * z + w * x) * s);
+                to[o + 8] = (float)(2 * (x * z + w * y) * s);
+                to[o + 9] = (float)(2 * (y * z - w * x) * s);
+                to[o + 10] = (float)((1 - 2 * (x * x + y * y)) * s);
+                double rx = rest[n * 3], ry = rest[n * 3 + 1], rz = rest[n * 3 + 2];
+                to[o + 12] = (float)(sim.At[n * 3] - (to[o] * rx + to[o + 4] * ry + to[o + 8] * rz));
+                to[o + 13] = (float)(sim.At[n * 3 + 1] - (to[o + 1] * rx + to[o + 5] * ry + to[o + 9] * rz));
+                to[o + 14] = (float)(sim.At[n * 3 + 2] - (to[o + 2] * rx + to[o + 6] * ry + to[o + 10] * rz));
+                to[o + 15] = 1;
+            }
+            run.Points.Update(sim.At, to);
+            var scene = run.Points.Scene;
+            run.Cover.Settle(scene.At, s, dt);
+
+            // From the scene into the copy's own space.
+            var e = run.Holder.worldToLocalMatrix;
+            var vertices = run.Vertices;
+            for (var i = 0; i < vertices.Length; i++) vertices[i] = e.MultiplyPoint3x4(new Vector3(scene.At[i * 3], scene.At[i * 3 + 1], scene.At[i * 3 + 2]));
+            run.Mesh.SetVertices(vertices);
+            if (run.Normals != null)
+            {
+                var normals = run.Normals;
+                for (var i = 0; i < normals.Length; i++) normals[i] = e.MultiplyVector(new Vector3(scene.Normal[i * 3], scene.Normal[i * 3 + 1], scene.Normal[i * 3 + 2])).normalized;
+                run.Mesh.SetNormals(normals);
+            }
+            if (run.HasTangents) run.Mesh.RecalculateTangents();
+            run.Mesh.RecalculateBounds();
+        }
+
         /// <summary>Puts every handle where the solver has it: its turn as the bones carry it, then as the cloth has turned from there.</summary>
-        void Draw(Running run)
+        static void DrawHandles(Running run)
         {
             var sim = run.Sim;
             var holderScale = run.Holder.lossyScale.x;
@@ -350,7 +529,7 @@ namespace Zetta3D.Runtime
             var det = (double)m.m00 * ((double)m.m11 * m.m22 - (double)m.m21 * m.m12)
                       - (double)m.m01 * ((double)m.m10 * m.m22 - (double)m.m20 * m.m12)
                       + (double)m.m02 * ((double)m.m10 * m.m21 - (double)m.m20 * m.m11);
-            var scale = System.Math.Cbrt(System.Math.Abs(det));
+            var scale = Math.Cbrt(Math.Abs(det));
             var s = scale > 1e-20 ? 1 / scale : 0;
             double m11 = m.m00 * s, m21 = m.m10 * s, m31 = m.m20 * s;
             double m12 = m.m01 * s, m22 = m.m11 * s, m32 = m.m21 * s;
@@ -359,7 +538,7 @@ namespace Zetta3D.Runtime
             double x, y, z, w;
             if (trace > 0)
             {
-                var k = 0.5 / System.Math.Sqrt(trace + 1);
+                var k = 0.5 / Math.Sqrt(trace + 1);
                 w = 0.25 / k;
                 x = (m32 - m23) * k;
                 y = (m13 - m31) * k;
@@ -367,7 +546,7 @@ namespace Zetta3D.Runtime
             }
             else if (m11 > m22 && m11 > m33)
             {
-                var k = 2 * System.Math.Sqrt(1 + m11 - m22 - m33);
+                var k = 2 * Math.Sqrt(1 + m11 - m22 - m33);
                 w = (m32 - m23) / k;
                 x = 0.25 * k;
                 y = (m12 + m21) / k;
@@ -375,7 +554,7 @@ namespace Zetta3D.Runtime
             }
             else if (m22 > m33)
             {
-                var k = 2 * System.Math.Sqrt(1 + m22 - m11 - m33);
+                var k = 2 * Math.Sqrt(1 + m22 - m11 - m33);
                 w = (m13 - m31) / k;
                 x = (m12 + m21) / k;
                 y = 0.25 * k;
@@ -383,13 +562,13 @@ namespace Zetta3D.Runtime
             }
             else
             {
-                var k = 2 * System.Math.Sqrt(1 + m33 - m11 - m22);
+                var k = 2 * Math.Sqrt(1 + m33 - m11 - m22);
                 w = (m21 - m12) / k;
                 x = (m13 + m31) / k;
                 y = (m23 + m32) / k;
                 z = 0.25 * k;
             }
-            var size = System.Math.Sqrt(x * x + y * y + z * z + w * w);
+            var size = Math.Sqrt(x * x + y * y + z * z + w * w);
             if (size == 0) size = 1;
             turn = new Quaternion((float)(x / size), (float)(y / size), (float)(z / size), (float)(w / size));
             return (float)scale;

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.1] - 2026-12-29
 
 ### Changed
 - **AI credits instead of AI tokens.** The header now shows what the agent can still use as AI credits, as zetta3d.ai

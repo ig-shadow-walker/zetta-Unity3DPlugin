@@ -126,8 +126,7 @@ still there when you come back. While the agent works, dots beside the **Agent**
 they turn amber and hold still when it's waiting for you.
 
 The right of the header shows your plan and what is left on your account: your **credits**, for making 3D models
-and pictures, and your **AI tokens**, which the agent uses. The AI tokens count down while the agent works; hover
-them for the exact number. On [your own API key](#your-own-api-key) the agent uses none.
+and pictures, and your **AI credits**, which the agent uses. The AI credits count down while the agent works. On [your own API key](#your-own-api-key) the agent uses none.
 
 ## 3D Studio
 

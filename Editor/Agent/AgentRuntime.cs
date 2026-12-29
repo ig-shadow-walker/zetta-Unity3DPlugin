@@ -542,10 +542,12 @@ namespace Zetta3D.Editor.Agent
                     break;
                 case "done":
                     State.TokensThisSession += evt["tokens"]?.Value<int>() ?? 0;
-                    // The header's AI tokens, live: what the server says is left — or, from a server that does not
+                    var charged = evt["charged"]?.Type == JTokenType.Integer ? evt["charged"].Value<long>() : 0;
+                    State.ChargedThisSession += charged;
+                    // The header's AI credits, live: what the server says is left — or, from a server that does not
                     // say, what was left less what this request cost. Neither moves on the user's own API key.
                     if (evt["aiTokens"]?.Type == JTokenType.Integer) ZettaAuth.SetAiTokens(evt["aiTokens"].Value<long>());
-                    else ZettaAuth.SpendAiTokens(evt["charged"]?.Type == JTokenType.Integer ? evt["charged"].Value<long>() : 0);
+                    else ZettaAuth.SpendAiTokens(charged);
                     if (evt["stopped"]?.Value<bool>() == true) State.Halted = true;
                     foreach (var id in evt["awaiting"] as JArray ?? new JArray()) awaiting.Add(id.ToString());
                     break;

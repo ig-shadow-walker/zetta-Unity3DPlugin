@@ -1855,7 +1855,11 @@ namespace Zetta3D.Editor.Agent
             menu.AddItem(new GUIContent("Adaptive thinking"), ZettaPrefs.AgentAdaptive, () => ZettaPrefs.AgentAdaptive = !ZettaPrefs.AgentAdaptive);
             menu.AddItem(new GUIContent("Subagents — helpers for bigger jobs"), ZettaPrefs.AgentSubagents, () => SetSubagents(!ZettaPrefs.AgentSubagents));
             menu.AddSeparator("");
-            menu.AddDisabledItem(new GUIContent($"Tokens this chat: {AgentRuntime.State.TokensThisSession:N0}"));
+            // What it took from the Zetta account; on the user's own key, the tokens their provider bills.
+            var used = AgentRuntime.State;
+            menu.AddDisabledItem(new GUIContent(used.ChargedThisSession > 0 || !AgentCatalog.OwnKeys
+                ? $"This chat used {ZettaUI.AiCredits(used.ChargedThisSession)}"
+                : $"Tokens this chat: {used.TokensThisSession:N0}"));
             menu.AddItem(new GUIContent("Skills…"), false, AgentSkillsWindow.Open);
             menu.AddItem(new GUIContent("Open 3D Studio"), false, () => EditorApplication.ExecuteMenuItem("Window/Zetta 3D/3D Studio"));
             menu.ShowAsContext();

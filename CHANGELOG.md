@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **AI credits instead of AI tokens.** The header now shows what the agent can still use as AI credits, as zetta3d.ai
+  does: one AI credit is 15,000 AI tokens. It is the same balance in another unit, so nothing on your account changed.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added

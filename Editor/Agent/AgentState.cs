@@ -76,6 +76,8 @@ namespace Zetta3D.Editor.Agent
         public List<string> ImageUrls = new List<string>();
 
         public int TokensThisSession;
+        /// <summary>AI tokens this chat took off the Zetta account's balance; none on the user's own API key.</summary>
+        public long ChargedThisSession;
 
         /// <summary>
         /// The model tier and thinking the server is running this turn on (its `route` event): "Capable", "low",
@@ -127,6 +129,7 @@ namespace Zetta3D.Editor.Agent
             ImageIds.Clear();
             ImageUrls.Clear();
             TokensThisSession = 0;
+            ChargedThisSession = 0;
             Halted = false;
         }
     }
